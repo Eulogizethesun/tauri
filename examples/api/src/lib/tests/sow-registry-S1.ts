@@ -20,20 +20,25 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: cmd.create_ui_ability_windows_x3'],
     manual: ['§36.6|Create UIAbility Instance Window — 第二实例主窗口'],
-    note: 'core『create_borderless_window command』（getByLabel+isDecorated 断言）；wops『window.createUIAbilityWindow (webview registered + new instance IPC)』（webview_acquired===true 断言）；MTD §36.6:792 T0',
+    note: 'core『create_borderless_window command』（getByLabel+isDecorated 断言）；wops『window.createUIAbilityWindow (webview registered + new instance IPC)』（webview_acquired===true 断言）；MTD §36.6『Create UIAbility Instance Window』 T0',
   },
   {
     id: 'S1-002',
     section: '一',
     group: '创建窗口',
     name: '创建隔离存储窗口',
+    // 1130 review T262R-6：不再用一个 ✅ 同时覆盖「data_directory 隔离」与
+    // 「useHttpsScheme 跨源隔离」两个机制。OHOS 上 data_directory 是契约性
+    // no-op（存储但不消费），登记 contract 档；跨源隔离是另一机制的另一条
+    // 证据（见 note），不折算本条 ✅。
+    contract: 'reject',
     std: [
       'on_page_load events',
       'on_navigation interceptor',
       'on_document_title_changed',
       'webview data_directory storage isolation (isolated window read-back)',
     ],
-    note: 'core『on_page_load events』『on_navigation interceptor』『on_document_title_changed』（三用例内 create_isolated_window，dataSuffix 入参）+ cmd.rs:534-535 data_dir=webview_data_<suffix>_<seq> 隔离存储目录。1127 补隔离读回（review tauri#262 item 12）：新专条『webview data_directory storage isolation (isolated window read-back)』——隔离窗页面经真实 __TAURI_INTERNALS__.invoke 通道回报自身 localStorage，断言按后端分档：WebView2/webkitgtk 消费 data_directory（读回必须隔离）；WKWebView/ArkWeb 无 per-webview 数据路径（读回证明 no-op：同源隔离窗仍见主窗键、其自写也会落入共享存储），真实隔离杠杆=useHttpsScheme 跨源（https://tauri.localhost vs http://tauri.localhost，读回必须 null）（public/storage-isolation-probe.{html,js} + track_storage_isolation_probe 追踪器）',
+    note: 'core『on_page_load events』『on_navigation interceptor』『on_document_title_changed』（三用例内 create_isolated_window，dataSuffix 入参——窗口创建路径真断言）+ cmd.rs create_isolated_window（data_dir=webview_data_<suffix>_<seq>） 隔离存储目录。1127 补隔离读回（review tauri#262 item 12）：专条『webview data_directory storage isolation (isolated window read-back)』——隔离窗页面经真实 __TAURI_INTERNALS__.invoke 通道回报自身 localStorage，断言按后端分档：WebView2/webkitgtk 消费 data_directory（读回必须 null——真隔离）；WKWebView/ArkWeb 无 per-webview 数据路径，读回断言的正是 no-op 的双向证明（同源隔离窗仍见主窗键、其自写也落入共享存储；OHOS 一个应用内所有 Web 组件共享按 origin 索引的同一 WebStorage，与 api-support 文档 with_web_context 行一致）。1130 review T262R-6 拆分 verdict：data_directory 在 OHOS 记 contract/no-op（隔离不生效，本条不折算 ✅）——OHOS 上真实的隔离杠杆是 useHttpsScheme 跨源（https://tauri.localhost vs 主窗 http://tauri.localhost，另一机制：同专条用例内读回必须 null；该 http/https 二象性仅 OHOS/Windows 后端消费，macOS/Linux 自定义协议恒 scheme:// 形态该腿跳过）。public/storage-isolation-probe.{html,js} + track_storage_isolation_probe 追踪器',
   },
   {
     id: 'S1-003',
@@ -42,7 +47,7 @@ export const sowS1: SowItem[] = [
     name: '创建无边框窗口',
     std: ['create_borderless_window command'],
     manual: ['§36.3|Create Borderless Window — 纯无边框子窗口'],
-    note: 'core『create_borderless_window command』（断言 decorations=false）+ MTD §36.3:758 T1；同用例兼作多窗口载体',
+    note: 'core『create_borderless_window command』（断言 decorations=false）+ MTD §36.3『Create Borderless Window』 T1；同用例兼作多窗口载体',
   },
   {
     id: 'S1-004',
@@ -52,7 +57,7 @@ export const sowS1: SowItem[] = [
     std: ['transparent UIAbility window (create + self-driven ops + hilog verifiable)'],
     cov: ['driver: cmd.create_transparent_window', 'driver: cmd.create_transparent_ui_ability_window'],
     manual: ['§36.6|Create Transparent UIAbility — 透明主窗口实例'],
-    note: 'core『transparent UIAbility window (create + self-driven ops + hilog verifiable)』（webview_acquired 断言）+ MTD §36.6:793 T1；cov 另有 drv:292/310',
+    note: 'core『transparent UIAbility window (create + self-driven ops + hilog verifiable)』（webview_acquired 断言）+ MTD §36.6『Create Transparent UIAbility』 T1；cov 另有 drv『cmd.create_transparent_window』/『cmd.create_transparent_ui_ability_window』',
   },
   {
     id: 'S1-005',
@@ -61,7 +66,7 @@ export const sowS1: SowItem[] = [
     name: '创建透明无边框窗口',
     std: ['create_transparent_borderless_window command'],
     manual: ['§十|创建透明无边框 Float 子窗口'],
-    note: 'core『create_transparent_borderless_window command』（exists+decorated=false 断言）+ MTD §十:251 T0',
+    note: 'core『create_transparent_borderless_window command』（exists+decorated=false 断言）+ MTD §十『创建透明无边框 Float 子窗口』 T0',
   },
   {
     id: 'S1-006',
@@ -70,7 +75,7 @@ export const sowS1: SowItem[] = [
     name: '创建有边框透明窗',
     cov: ['driver: cmd.create_transparent_window'],
     manual: ['§十|创建透明有边框 Float 子窗口'],
-    note: 'MTD §十:252 T1（有步骤+预期①-④）；std 无专条（core『create_transparent_borderless_window command』为无边框变体）；cov drv:292',
+    note: 'MTD §十『创建透明有边框 Float 子窗口』 T1（有步骤+预期①-④）；std 无专条（core『create_transparent_borderless_window command』为无边框变体）；cov drv『cmd.create_transparent_window』',
   },
   {
     id: 'S1-007',
@@ -83,7 +88,7 @@ export const sowS1: SowItem[] = [
       '§八|默认 User-Agent 验证',
       '§八|多窗口 User-Agent 隔离验证',
     ],
-    note: 'MTD §八:212/213/214 三行（custom T0 / default T1 / 多窗口隔离 T1，2026-11-05 实测 PASS）+ TR userAgent 按钮；std 无 auto 专条',
+    note: 'MTD §八『自定义 User-Agent』 / §八『默认 User-Agent』 / §八『多窗口 User-Agent』 三行（custom T0 / default T1 / 多窗口隔离 T1，2026-11-05 实测 PASS）+ TR userAgent 按钮；std 无 auto 专条',
   },
 
   // ── 窗口几何（11：9✅/2🟡）──
@@ -95,7 +100,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.innerSize'],
     cov: ['driver: win.innerSize'],
     manual: ['§36.1|Window DPI — inner/outer 尺寸与位置读取'],
-    note: 'wdpi『@tauri-apps/api/window.innerSize』 + MTD §36.1:741 T0；cov drv:493',
+    note: 'wdpi『@tauri-apps/api/window.innerSize』 + MTD §36.1『Window DPI』 T0；cov drv『win.innerSize』',
   },
   {
     id: 'S1-009',
@@ -105,7 +110,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.outerSize'],
     cov: ['driver: win.outerSize'],
     manual: ['§36.1|Window DPI — inner/outer 尺寸与位置读取'],
-    note: 'wdpi『@tauri-apps/api/window.outerSize』；cov drv:496',
+    note: 'wdpi『@tauri-apps/api/window.outerSize』；cov drv『win.outerSize』',
   },
   {
     id: 'S1-010',
@@ -115,7 +120,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.innerPosition'],
     cov: ['driver: win.innerPosition'],
     manual: ['§36.1|Window DPI — inner/outer 尺寸与位置读取'],
-    note: 'wdpi『@tauri-apps/api/window.innerPosition』；cov drv:499',
+    note: 'wdpi『@tauri-apps/api/window.innerPosition』；cov drv『win.innerPosition』',
   },
   {
     id: 'S1-011',
@@ -128,7 +133,7 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: win.outerPosition'],
     manual: ['§36.1|Window DPI — inner/outer 尺寸与位置读取'],
-    note: 'wdpi『@tauri-apps/api/window.outerPosition』 + wops『window.setOuterPosition smoke (move unverifiable from JS)』（读回 orig）；cov drv:502',
+    note: 'wdpi『@tauri-apps/api/window.outerPosition』 + wops『window.setOuterPosition smoke (move unverifiable from JS)』（读回 orig）；cov drv『win.outerPosition』',
   },
   {
     id: 'S1-012',
@@ -145,7 +150,7 @@ export const sowS1: SowItem[] = [
     name: '设置窗口位置',
     std: ['window.set_position moves window (moveWindowTo)'],
     manual: ['§36.5|setOuterPosition — 子窗口位置移动'],
-    note: 'core『window.set_position moves window (moveWindowTo)』（outerPosition≈100±50 断言）+ MTD §36.5:778 T0',
+    note: 'core『window.set_position moves window (moveWindowTo)』（outerPosition≈100±50 断言）+ MTD §36.5『setOuterPosition』 T0',
   },
   {
     id: 'S1-014',
@@ -155,7 +160,7 @@ export const sowS1: SowItem[] = [
     std: ['window.setSizeConstraints runtime min-floor clamps (and null clears)'],
     cov: ['driver: win.setMinSize'],
     manual: ['§36.9|Set Min Size — 最小尺寸限制'],
-    note: 'wops『window.setSizeConstraints runtime min-floor clamps (and null clears)』用例内 setMinSize(null)/setMinSize(600,400) 往返 + min-floor 钳制断言；MTD §36.9:824 T1；cov drv:643',
+    note: 'wops『window.setSizeConstraints runtime min-floor clamps (and null clears)』用例内 setMinSize(null)/setMinSize(600,400) 往返 + min-floor 钳制断言；MTD §36.9『Set Min Size』 T1；cov drv『win.setMinSize』',
   },
   {
     id: 'S1-015',
@@ -164,7 +169,7 @@ export const sowS1: SowItem[] = [
     name: '设置最大尺寸',
     cov: ['driver: win.setMaxSize', 'bad-input: bad.set_size_constraints.inverted'],
     manual: ['§36.9|Set Min+Max — 四值同下修复验证'],
-    note: 'MTD §36.9:825 T1（判据：setMaxSize 后 min 保留、max=2400×1800、拖拽上下限）；std 无 setMaxSize 专条；cov drv:646 + bad(drv:1070)',
+    note: 'MTD §36.9『Set Min+Max』 T1（判据：setMaxSize 后 min 保留、max=2400×1800、拖拽上下限）；std 无 setMaxSize 专条；cov drv『win.setMaxSize』 + bad(bad『bad.set_size_constraints.inverted』)',
   },
   {
     id: 'S1-016',
@@ -173,7 +178,7 @@ export const sowS1: SowItem[] = [
     name: '设置尺寸约束',
     std: ['window.setSizeConstraints runtime min-floor clamps (and null clears)'],
     cov: ['driver: win.setSizeConstraints'],
-    note: 'wops『window.setSizeConstraints runtime min-floor clamps (and null clears)』（钳制+null 清除精确读回，PC/2in1 门控）；cov drv:628',
+    note: 'wops『window.setSizeConstraints runtime min-floor clamps (and null clears)』（钳制+null 清除精确读回，PC/2in1 门控）；cov drv『win.setSizeConstraints』',
   },
   {
     id: 'S1-017',
@@ -183,7 +188,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.center (float sub-window recenters)'],
     cov: ['driver: float.hide+show+center smoke (hide() dispatch outcome unverifiable from JS)'],
     plan: { kind: 'auto', batch: 'C3' },
-    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目。真机第 4 轮（16:21）几何断言红→根因：OHOS 的 center() 走 WindowExt 默认空体（runtime-wry window/mod.rs:49，:63 ohos/mobile 共享 impl——与上游 Android/iOS unsupported 同桶）。改判=断言文档化 no-op 契约。fix 批①（2026-11-10）实装：method-level #[cfg(target_env="ohos")] 覆写（current_monitor→calculate_window_center_position(work_area)→set_outer_position，Android/iOS 保持 no-op），std 断言改回几何比对（JS Monitor.workArea 同公式复算 ±8 物理 px）。与 S1-069（hide+show+center 链路 resolve）互补：069 验链路、017 验几何',
+    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目。真机第 4 轮（16:21）几何断言红→根因：OHOS 的 center() 走 WindowExt 默认空体（runtime-wry window/mod.rs WindowExt::center 的 ohos/mobile 共享空体 impl——与上游 Android/iOS unsupported 同桶）。改判=断言文档化 no-op 契约。fix 批①（2026-11-10）实装：method-level #[cfg(target_env="ohos")] 覆写（current_monitor→calculate_window_center_position(work_area)→set_outer_position，Android/iOS 保持 no-op），std 断言改回几何比对（JS Monitor.workArea 同公式复算 ±8 物理 px）。与 S1-069（hide+show+center 链路 resolve）互补：069 验链路、017 验几何',
   },
   {
     id: 'S1-018',
@@ -194,7 +199,7 @@ export const sowS1: SowItem[] = [
     cov: ['driver: webview.setZoom', 'bad-input: bad.set_zoom.string_value', 'bad-input: bad.setZoom.negative'],
     manual: ['§36.10|Set Zoom — 窗口内容缩放', '§36.12|Set Zoom 绝对语义复验 — 1.5 放大→1.0 复位'],
     plan: { kind: 'manual', batch: 'C3' },
-    note: 'C3 已挂接（2026-11-10）：core.ts manual 占位 + TR setZoom 按钮（webview 1.0↔1.5x toggle，无 getter 视觉判据）+ MTD §36.10 新行；SOW §二 S2-032「设置Webview缩放」C4 起分立为 §36.11 子窗级特化行（本行保留为主窗级泛化行）；TR zoom 热键按钮(4053/4054/4097)=zoomHotkeys flag（§二十七:557/558）另一路径非本 API；cov bad 两例保留。真机第 4 轮（16:30）定性：放大生效（resolve+视觉），setZoom(1) 不复原——ArkWeb zoom() 是相对/乘法语义（官方文档：基于当前网页文本大小缩放，zoom(1)=比例不变），上游 Tauri JS 契约是绝对值（1.0=默认）→ 语义错配为披露项（同 webview reload 类），复位需 setInitialScale(100)+refresh()；判据=放大生效即 PASS，不复原不判失败。fix 批⑤（2026-11-10）：wry 侧 target/current 换算落地（wry/src/ohos/mod.rs InnerWebView::zoom + per-webview zoom_model，派发 target/current 相对因子后推进模型）→ setZoom(1.0) 复位 100% 成为修复后契约，旧「不复原」披露失效（§36.10 已归一行不动，历史判读在其时刻为真）；复验=新 §36.12 行 + TR 三击按钮（abs round-trip）+ 本条新增 std 锚点（S1-018+S2-032 联合复验行）；基线漂移披露：ArkWeb 原生缩放（zoom 热键默认开/捏合）不经 wry → 模型不感知（ArkWeb zoom 族仅 setter 无 getter，读真值不可行）；重载/导航 zoom 持久性未证',
+    note: 'C3 已挂接（2026-11-10）：core.ts manual 占位 + TR setZoom 按钮（webview 1.0↔1.5x toggle，无 getter 视觉判据）+ MTD §36.10 新行；SOW §二 S2-032「设置Webview缩放」C4 起分立为 §36.11 子窗级特化行（本行保留为主窗级泛化行）；TR zoom 热键按钮(4053/4054/4097)=zoomHotkeys flag（§二十七『with_zoom_hotkeys(false)』 / §二十七『with_zoom_hotkeys(true)』）另一路径非本 API；cov bad 两例保留。真机第 4 轮（16:30）定性：放大生效（resolve+视觉），setZoom(1) 不复原——ArkWeb zoom() 是相对/乘法语义（官方文档：基于当前网页文本大小缩放，zoom(1)=比例不变），上游 Tauri JS 契约是绝对值（1.0=默认）→ 语义错配为披露项（同 webview reload 类），复位需 setInitialScale(100)+refresh()；判据=放大生效即 PASS，不复原不判失败。fix 批⑤（2026-11-10）：wry 侧 target/current 换算落地（wry/src/ohos/mod.rs InnerWebView::zoom + per-webview zoom_model，派发 target/current 相对因子后推进模型）→ setZoom(1.0) 复位 100% 成为修复后契约，旧「不复原」披露失效（§36.10 已归一行不动，历史判读在其时刻为真）；复验=新 §36.12 行 + TR 三击按钮（abs round-trip）+ 本条新增 std 锚点（S1-018+S2-032 联合复验行）；基线漂移披露：ArkWeb 原生缩放（zoom 热键默认开/捏合）不经 wry → 模型不感知（ArkWeb zoom 族仅 setter 无 getter，读真值不可行）；重载/导航 zoom 持久性未证',
   },
 
   // ── 窗口状态控制（9：9✅/0🟡）──
@@ -205,7 +210,7 @@ export const sowS1: SowItem[] = [
     name: '最大化窗口',
     std: ['window.maximize then is_maximized reflects state', 'window.maximize fills monitor'],
     cov: ['driver: float.maximize+unmaximize'],
-    note: 'core『window.maximize then is_maximized reflects state』（断言 true）+ wops『window.maximize fills monitor』（outerSize≥90% 显示器断言）；cov float.maximize+unmaximize(drv:676)',
+    note: 'core『window.maximize then is_maximized reflects state』（断言 true）+ wops『window.maximize fills monitor』（outerSize≥90% 显示器断言）；cov float.maximize+unmaximize(drv『float.maximize+unmaximize』)',
   },
   {
     id: 'S1-020',
@@ -226,7 +231,7 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: float.minimize+unminimize'],
     manual: ['§二十一|窗口最小化与恢复', '§36.5|Minimize (2s restore) — 最小化自动恢复'],
-    note: 'wops『window.minimize smoke (effect unverifiable from JS)』（minimize+unminimize 不抛）+ MTD §二十一:440 T0（任务栏恢复判据）/§36.5:781 T1；core『window.minimize then is_minimized reflects state』同语义用例 category:manual（真断言但 runner 不过滤执行，不计 ✅ 依据，按锚点条目录入）；cov float.minimize+unminimize(drv:679)',
+    note: 'wops『window.minimize smoke (effect unverifiable from JS)』（minimize+unminimize 不抛）+ MTD §二十一『窗口最小化与恢复』 T0（任务栏恢复判据）/§36.5『Minimize (2s restore)』 T1；core『window.minimize then is_minimized reflects state』同语义用例 category:manual（真断言但 runner 不过滤执行，不计 ✅ 依据，按锚点条目录入）；cov float.minimize+unminimize(drv『float.minimize+unminimize』)',
   },
   {
     id: 'S1-022',
@@ -235,7 +240,7 @@ export const sowS1: SowItem[] = [
     name: '切换最大化',
     cov: ['driver: float.toggleMaximize'],
     manual: ['§36.5|Toggle Maximize — 主窗口最大化开关'],
-    note: 'MTD §36.5:780 T0（isMaximized 翻转判据）+ TR:1461 manualMaximize（isMaximized 驱动 maximize/unmaximize 切换）；toggleMaximize API 本体仅 cov drv:682 盲调用',
+    note: 'MTD §36.5『Toggle Maximize』 T0（isMaximized 翻转判据）+ TR manualMaximize（isMaximized 驱动 maximize/unmaximize 切换）；toggleMaximize API 本体仅 cov drv『float.toggleMaximize』 盲调用',
   },
   {
     id: 'S1-023',
@@ -245,7 +250,7 @@ export const sowS1: SowItem[] = [
     std: ['window.setFullscreen smoke (effect unverifiable from JS)'],
     cov: ['driver: win.setFullscreen.off'],
     manual: ['§36.5|Toggle Fullscreen — 沉浸全屏开关'],
-    note: 'wops『window.setFullscreen smoke (effect unverifiable from JS)』（true→false 不抛）+ MTD §36.5:782 T0（isFullscreen 翻转判据）；wops『window.setFullscreen diag (main window)』diag 用例无硬断言（仅日志）不计入依据；cov drv:634',
+    note: 'wops『window.setFullscreen smoke (effect unverifiable from JS)』（true→false 不抛）+ MTD §36.5『Toggle Fullscreen』 T0（isFullscreen 翻转判据）；wops『window.setFullscreen diag (main window)』diag 用例无硬断言（仅日志）不计入依据；cov drv『win.setFullscreen.off』',
   },
   {
     id: 'S1-024',
@@ -254,7 +259,7 @@ export const sowS1: SowItem[] = [
     name: '简单全屏',
     std: ['window.setFullscreen smoke (effect unverifiable from JS)'],
     manual: ['§36.5|Toggle Fullscreen — 沉浸全屏开关'],
-    note: 'wops『window.setFullscreen smoke (effect unverifiable from JS)』setFullscreen(true) 单程 smoke + MTD §36.5:782；映射假设：简单全屏=setFullscreen(true) 基本全屏（与 toggle 区分），与上一条共用 API 族证据',
+    note: 'wops『window.setFullscreen smoke (effect unverifiable from JS)』setFullscreen(true) 单程 smoke + MTD §36.5『Toggle Fullscreen』；映射假设：简单全屏=setFullscreen(true) 基本全屏（与 toggle 区分），与上一条共用 API 族证据',
   },
   {
     id: 'S1-025',
@@ -264,7 +269,7 @@ export const sowS1: SowItem[] = [
     std: ['window.setAlwaysOnTop smoke (dispatches to setWindowTopmost API 14+; z-order effect unverifiable from JS)'],
     cov: ['driver: win.setAlwaysOnTop'],
     manual: ['§36.5|Toggle AlwaysOnTop — 跨应用置顶'],
-    note: 'wops『window.setAlwaysOnTop smoke (dispatches to setWindowTopmost API 14+; z-order effect unverifiable from JS)』（<API14 必拒断言）+ MTD §36.5:784 T1；cov drv:568',
+    note: 'wops『window.setAlwaysOnTop smoke (dispatches to setWindowTopmost API 14+; z-order effect unverifiable from JS)』（<API14 必拒断言）+ MTD §36.5『Toggle AlwaysOnTop』 T1；cov drv『win.setAlwaysOnTop』',
   },
   {
     id: 'S1-026',
@@ -276,7 +281,7 @@ export const sowS1: SowItem[] = [
       'ut_window.show keeps maximized state (#237, main window)',
     ],
     manual: ['§36.5|Hide/Show (2s restore) — 主窗口 hide 契约拒绝 + minimize 验证'],
-    note: 'wops『ut_window.hide rejects on OHOS (main window, #237)』（契约拒绝断言）+ wops『ut_window.show keeps maximized state (#237, main window)』（双臂断言）+ MTD §36.5:783 T0；主窗 hide 在 OHOS=契约拒绝（拒绝即正确）',
+    note: 'wops『ut_window.hide rejects on OHOS (main window, #237)』（契约拒绝断言）+ wops『ut_window.show keeps maximized state (#237, main window)』（双臂断言）+ MTD §36.5『Hide/Show (2s restore)』 T0；主窗 hide 在 OHOS=契约拒绝（拒绝即正确）',
   },
   {
     id: 'S1-027',
@@ -286,7 +291,7 @@ export const sowS1: SowItem[] = [
     std: ['window cursor smoke (E group, no getter)'],
     cov: ['driver: win.setFocus'],
     manual: ['§十八|Window Focus 多窗口层级验证'],
-    note: 'wops『window cursor smoke (E group, no getter)』setFocus smoke（E 组）+ MTD §十八:402 T0（setFocus→raiseToAppTop 层级判据，2026-08-31 PASS）；cov drv:631',
+    note: 'wops『window cursor smoke (E group, no getter)』setFocus smoke（E 组）+ MTD §十八『Window Focus 多窗口层级验证』 T0（setFocus→raiseToAppTop 层级判据，2026-08-31 PASS）；cov drv『win.setFocus』',
   },
 
   // ── 窗口属性（15：11✅/4🟡）──
@@ -298,7 +303,7 @@ export const sowS1: SowItem[] = [
     std: ['window.set_title tracked ack: real window resolves, illegal label rejects (#219)'],
     cov: ['driver: win.setTitle'],
     manual: ['§36.9|Set Title — 主窗口标题设置'],
-    note: 'core『window.set_title tracked ack: real window resolves, illegal label rejects (#219)』（real window resolve + bogus reject 双断言）+ MTD §36.9:823 T0；cov drv:562',
+    note: 'core『window.set_title tracked ack: real window resolves, illegal label rejects (#219)』（real window resolve + bogus reject 双断言）+ MTD §36.9『Set Title』 T0；cov drv『win.setTitle』',
   },
   {
     id: 'S1-029',
@@ -308,7 +313,7 @@ export const sowS1: SowItem[] = [
     std: ['window.setTitle+title round-trip'],
     cov: ['driver: win.title'],
     plan: { kind: 'auto', batch: 'C3' },
-    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目。真机第 4 轮（16:21）定性：setTitle 派发正常（tao set_title→API 15 set_window_title），但 title() getter 硬编码返回 ""→读回空串，改判=空串走文档化分支。fix 批②（2026-11-10）实装：tao cache-on-set（set_title 写 app-owned Mutex 缓存，title() 读回；从未 set=空串保持前行为；不播 builder 种子——建窗期 title 不显示仅作 label 回退，播种会谎报未显示值）→ 全等断言臂激活（空串=回归信号）。§36.9:823 标题栏视觉行为另一路径',
+    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目。真机第 4 轮（16:21）定性：setTitle 派发正常（tao set_title→API 15 set_window_title），但 title() getter 硬编码返回 ""→读回空串，改判=空串走文档化分支。fix 批②（2026-11-10）实装：tao cache-on-set（set_title 写 app-owned Mutex 缓存，title() 读回；从未 set=空串保持前行为；不播 builder 种子——建窗期 title 不显示仅作 label 回退，播种会谎报未显示值）→ 全等断言臂激活（空串=回归信号）。§36.9『Set Title』 标题栏视觉行为另一路径',
   },
   {
     id: 'S1-030',
@@ -317,7 +322,7 @@ export const sowS1: SowItem[] = [
     name: '设置窗口装饰',
     std: ['window.setDecorations toggles decorations state'],
     manual: ['§36.3|Toggle Decorations — 主窗口装饰开关'],
-    note: 'core『window.setDecorations toggles decorations state』（isDecorated 翻转断言）+ MTD §36.3:757 T0',
+    note: 'core『window.setDecorations toggles decorations state』（isDecorated 翻转断言）+ MTD §36.3『Toggle Decorations』 T0',
   },
   {
     id: 'S1-031',
@@ -342,7 +347,7 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: win.setResizable'],
     manual: ['§36.7|Toggle Resizable — 缩放 flag（双腿）'],
-    note: 'wops『window decoration flags smoke (D group, main window contract #238)』smoke + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float isResizable 读回断言 + MTD §36.7:804 T1；cov drv:574',
+    note: 'wops『window decoration flags smoke (D group, main window contract #238)』smoke + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float isResizable 读回断言 + MTD §36.7『Toggle Resizable』 T1；cov drv『win.setResizable』',
   },
   {
     id: 'S1-033',
@@ -356,7 +361,7 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: win.setMaximizable'],
     manual: ['§36.7|Toggle Maximizable — 最大化 flag'],
-    note: 'wops『window decoration flags smoke (D group, main window contract #238)』smoke（含 #238 主窗必拒断言）+ wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float 读回 + MTD §36.7:802 T1；cov drv:577',
+    note: 'wops『window decoration flags smoke (D group, main window contract #238)』smoke（含 #238 主窗必拒断言）+ wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float 读回 + MTD §36.7『Toggle Maximizable』 T1；cov drv『win.setMaximizable』',
   },
   {
     id: 'S1-034',
@@ -370,7 +375,7 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: win.setMinimizable'],
     manual: ['§36.7|Toggle Minimizable — 最小化 flag'],
-    note: 'wops『window decoration flags smoke (D group, main window contract #238)』主窗 smoke + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float flag 读回 + MTD §36.7:803 T1；cov drv:580',
+    note: 'wops『window decoration flags smoke (D group, main window contract #238)』主窗 smoke + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float flag 读回 + MTD §36.7『Toggle Minimizable』 T1；cov drv『win.setMinimizable』',
   },
   {
     id: 'S1-035',
@@ -384,7 +389,7 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: win.setClosable'],
     manual: ['§36.7|Toggle Closable — 关闭按钮显隐'],
-    note: 'wops『window decoration flags smoke (D group, main window contract #238)』主窗 smoke + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float flag 读回 + MTD §36.7:801 Toggle Closable T0（唯一被 SubWindowPage 消费的 flag，✕ 显隐判据）；cov drv:583',
+    note: 'wops『window decoration flags smoke (D group, main window contract #238)』主窗 smoke + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float flag 读回 + MTD §36.7『Toggle Closable』 Toggle Closable T0（唯一被 SubWindowPage 消费的 flag，✕ 显隐判据）；cov drv『win.setClosable』',
   },
   {
     id: 'S1-036',
@@ -396,7 +401,7 @@ export const sowS1: SowItem[] = [
       'ut_window.show keeps maximized state (#237, main window)',
     ],
     manual: ['§36.5|Hide/Show (2s restore) — 主窗口 hide 契约拒绝 + minimize 验证'],
-    note: '与「隐藏显示窗口」同 API 族：wops『ut_window.hide rejects on OHOS (main window, #237)』/『ut_window.show keeps maximized state (#237, main window)』+ MTD §36.5:783；Tauri 无独立 setVisible，SOW 两条共用一组用例',
+    note: '与「隐藏显示窗口」同 API 族：wops『ut_window.hide rejects on OHOS (main window, #237)』/『ut_window.show keeps maximized state (#237, main window)』+ MTD §36.5『Hide/Show (2s restore)』；Tauri 无独立 setVisible，SOW 两条共用一组用例',
   },
   {
     id: 'S1-037',
@@ -408,7 +413,7 @@ export const sowS1: SowItem[] = [
     manual: ['§36.10|Set SkipTaskbar — 任务栏图标开关'],
     contract: 'reject', // 1127 诚实分档：判据=显式契约拒绝（见 note）
     plan: { kind: 'manual', batch: 'C3' },
-    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR 按钮 skipTaskbarState 翻转 + MTD §36.10 新行。真机第 4 轮（16:30）定性：显式契约拒绝「setSkipTaskbar is not supported on OpenHarmony」（runtime-wry ohos_unsupported 家族）——OHOS 任务栏图标与窗口/Ability 生命周期绑定，无“只藏任务栏图标”系统 API，上游 Android/iOS 同桶 unsupported。判据改判=点击后日志出现 not supported on OpenHarmony 即 PASS（诚实契约，C2 barcodeOpenAppSettings 先例）；cov drv:571 另路径保留',
+    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR 按钮 skipTaskbarState 翻转 + MTD §36.10 新行。真机第 4 轮（16:30）定性：显式契约拒绝「setSkipTaskbar is not supported on OpenHarmony」（runtime-wry ohos_unsupported 家族）——OHOS 任务栏图标与窗口/Ability 生命周期绑定，无“只藏任务栏图标”系统 API，上游 Android/iOS 同桶 unsupported。判据改判=点击后日志出现 not supported on OpenHarmony 即 PASS（诚实契约，C2 barcodeOpenAppSettings 先例）；cov drv『win.setSkipTaskbar』 另路径保留',
   },
   {
     id: 'S1-038',
@@ -418,7 +423,7 @@ export const sowS1: SowItem[] = [
     std: ['window.setContentProtection (demo cmd)'],
     cov: ['driver: win.setContentProtected'],
     manual: ['§二十一|窗口隐私模式 — 截屏变黑（#115）'],
-    note: 'wops『window.setContentProtection (demo cmd)』（往返）+ MTD §二十一:443 privacy-mode T1（截屏变黑判据，2026-09-20 PASS）+ TR Content Protection 按钮(3880)；cov drv:607 setContentProtected',
+    note: 'wops『window.setContentProtection (demo cmd)』（往返）+ MTD §二十一『窗口隐私模式』 privacy-mode T1（截屏变黑判据，2026-09-20 PASS）+ TR Content Protection 按钮(3880)；cov drv『win.setContentProtected』 setContentProtected',
   },
   {
     id: 'S1-039',
@@ -433,7 +438,7 @@ export const sowS1: SowItem[] = [
       '§36.4|Set BG Green — 全透明背景',
       '§36.4|Reset BG — 恢复默认背景',
     ],
-    note: 'wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float setBackgroundColor smoke + MTD §36.4:767-770 四行 T0/T1（Red/Blue/Green/Reset）；cov drv:610',
+    note: 'wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float setBackgroundColor smoke + MTD §36.4 四行（Set BG Red/Blue/Green/Reset） 四行 T0/T1（Red/Blue/Green/Reset）；cov drv『win.setBackgroundColor』',
   },
   {
     id: 'S1-040',
@@ -444,7 +449,7 @@ export const sowS1: SowItem[] = [
     cov: ['driver: win.setShadow'],
     manual: ['§36.10|Set Shadow — 窗口阴影开关'],
     plan: { kind: 'manual', batch: 'C3' },
-    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR 按钮 shadowState 翻转 + MTD §36.10 新行。真机第 4 轮（16:30）定性：显式契约拒绝「setShadow is not supported on OpenHarmony」（ohos_unsupported 家族，lib.rs:2827）——OHOS 窗口体系无阴影概念（装饰窗边框归系统 chrome，自绘 float 子窗无阴影 API），上游 Android/iOS 同桶。判据改判=点击后日志出现 not supported on OpenHarmony 即 PASS；cov drv:586 另路径保留',
+    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR 按钮 shadowState 翻转 + MTD §36.10 新行。真机第 4 轮（16:30）定性：显式契约拒绝「setShadow is not supported on OpenHarmony」（ohos_unsupported 家族，runtime-wry lib.rs set_shadow）——OHOS 窗口体系无阴影概念（装饰窗边框归系统 chrome，自绘 float 子窗无阴影 API），上游 Android/iOS 同桶。判据改判=点击后日志出现 not supported on OpenHarmony 即 PASS；cov drv『win.setShadow』 另路径保留',
   },
   {
     id: 'S1-041',
@@ -456,7 +461,7 @@ export const sowS1: SowItem[] = [
       'window setTheme/visibleOnAllWorkspaces/focus/cursor ops (per-call swallowed)',
     ],
     manual: ['§36.9|Request User Attention — 系统通知'],
-    note: 'MTD §36.9:828 T0（系统通知弹出判据）+ TR:3927 按钮；cov drv:626 + wox:132；std 无 auto',
+    note: 'MTD §36.9『Request User Attention』 T0（系统通知弹出判据）+ TR requestUserAttention 按钮；cov drv『win.requestUserAttention』 + wox『window setTheme/visibleOnAllWorkspaces/focus/cursor ops (per-call swallowed)』；std 无 auto',
   },
   {
     id: 'S1-042',
@@ -468,7 +473,7 @@ export const sowS1: SowItem[] = [
     manual: ['§36.10|Set Icon — 窗口图标设置'],
     contract: 'reject', // 1127 诚实分档：判据=显式契约拒绝（见 note）
     plan: { kind: 'manual', batch: 'C3' },
-    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR 按钮（1x1 透明 PNG base64 解码 → Uint8Array）+ MTD §36.10 新行。真机第 4 轮（16:31）定性：显式契约拒绝「setIcon is not supported on OpenHarmony」（ohos_unsupported 家族，lib.rs:2994）——应用图标打包期由 module.json5 固定，窗口级运行时换图标非平台能力（tao 注释：Icon is NOT changeable at runtime）。即 §36.9:823 原备注的精神是对的：JS API 面（d.ts:940）存在但运行时拒绝。判据改判=点击后日志出现 not supported on OpenHarmony 即 PASS；cov wox 双臂保留',
+    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR 按钮（1x1 透明 PNG base64 解码 → Uint8Array）+ MTD §36.10 新行。真机第 4 轮（16:31）定性：显式契约拒绝「setIcon is not supported on OpenHarmony」（ohos_unsupported 家族，runtime-wry lib.rs set_icon）——应用图标打包期由 module.json5 固定，窗口级运行时换图标非平台能力（tao 注释：Icon is NOT changeable at runtime）。即 §36.9『Set Title』 原备注的精神是对的：JS API 面（packages/api d.ts Window.setIcon API 面）存在但运行时拒绝。判据改判=点击后日志出现 not supported on OpenHarmony 即 PASS；cov wox 双臂保留',
   },
 
   // ── 窗口状态查询（10：9✅/1🟡）──
@@ -479,7 +484,7 @@ export const sowS1: SowItem[] = [
     name: '查询最大化',
     std: ['window.is_maximized returns boolean'],
     cov: ['driver: win.isMaximized'],
-    note: 'core『window.is_maximized returns boolean』（boolean 断言）+ wops『ut_window.show keeps maximized state (#237, main window)』等读回断言；cov drv:514',
+    note: 'core『window.is_maximized returns boolean』（boolean 断言）+ wops『ut_window.show keeps maximized state (#237, main window)』等读回断言；cov drv『win.isMaximized』',
   },
   {
     id: 'S1-044',
@@ -488,7 +493,7 @@ export const sowS1: SowItem[] = [
     name: '查询最小化',
     std: ['window.is_minimized returns boolean', 'window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)'],
     cov: ['driver: win.isMinimized'],
-    note: 'core『window.is_minimized returns boolean』 + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float isMinimized round-trip 断言；cov drv:517',
+    note: 'core『window.is_minimized returns boolean』 + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float isMinimized round-trip 断言；cov drv『win.isMinimized』',
   },
   {
     id: 'S1-045',
@@ -497,7 +502,7 @@ export const sowS1: SowItem[] = [
     name: '查询全屏状态',
     cov: ['driver: win.isFullscreen'],
     manual: ['§36.5|Toggle Fullscreen — 沉浸全屏开关'],
-    note: 'MTD §36.5:782 判据② isFullscreen 读数翻转；std wops『window.setFullscreen diag (main window)』isFullscreen 仅 diag 读数无断言（不录入）；cov drv:505',
+    note: 'MTD §36.5『Toggle Fullscreen』 判据② isFullscreen 读数翻转；std wops『window.setFullscreen diag (main window)』isFullscreen 仅 diag 读数无断言（不录入）；cov drv『win.isFullscreen』',
   },
   {
     id: 'S1-046',
@@ -507,7 +512,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.isFocused'],
     cov: ['driver: win.isFocused'],
     manual: ['§36.1|isFocused — 前台聚焦读取'],
-    note: 'core『@tauri-apps/api/window.isFocused』（boolean 断言）+ MTD §36.1:743 T0；cov drv:508',
+    note: 'core『@tauri-apps/api/window.isFocused』（boolean 断言）+ MTD §36.1『isFocused』 T0；cov drv『win.isFocused』',
   },
   {
     id: 'S1-047',
@@ -521,7 +526,7 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: win.isVisible'],
     manual: ['§36.5|Hide/Show (2s restore) — 主窗口 hide 契约拒绝 + minimize 验证'],
-    note: 'zomb:126/291/354 isVisible 断言（std，僵尸关闭用例内）+ MTD §36.5:783 判据② isVisible 仍 true；无独立 std 专条；cov drv:532',
+    note: 'zomb『ut_main_window_close_prevented_keeps_accounting』/『ut_subwindow_prevent_close_no_dispatch』/『ut_subwindow_destroy_failure_keeps_accounting』 isVisible 断言（std，僵尸关闭用例内）+ MTD §36.5『Hide/Show (2s restore)』 判据② isVisible 仍 true；无独立 std 专条；cov drv『win.isVisible』',
   },
   {
     id: 'S1-048',
@@ -530,7 +535,7 @@ export const sowS1: SowItem[] = [
     name: '查询置顶状态',
     cov: ['driver: win.isAlwaysOnTop'],
     manual: ['§36.5|Toggle AlwaysOnTop — 跨应用置顶'],
-    note: 'MTD §36.5:784 判据① isAlwaysOnTop 读数翻转；std wops『window.setAlwaysOnTop smoke (dispatches to setWindowTopmost API 14+; z-order effect unverifiable from JS)』明确不做该读回（不录入）；cov drv:535',
+    note: 'MTD §36.5『Toggle AlwaysOnTop』 判据① isAlwaysOnTop 读数翻转；std wops『window.setAlwaysOnTop smoke (dispatches to setWindowTopmost API 14+; z-order effect unverifiable from JS)』明确不做该读回（不录入）；cov drv『win.isAlwaysOnTop』',
   },
   {
     id: 'S1-049',
@@ -540,7 +545,7 @@ export const sowS1: SowItem[] = [
     std: ['window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)'],
     cov: ['driver: win.isResizable'],
     manual: ['§36.7|Toggle Resizable — 缩放 flag（双腿）'],
-    note: 'wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float isResizable 读回断言 + MTD §36.7:804 判据①；cov drv:520',
+    note: 'wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float isResizable 读回断言 + MTD §36.7『Toggle Resizable』 判据①；cov drv『win.isResizable』',
   },
   {
     id: 'S1-050',
@@ -552,7 +557,7 @@ export const sowS1: SowItem[] = [
       'window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)',
     ],
     cov: ['driver: win.isDecorated'],
-    note: 'core『window.isDecorated returns boolean』 + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float 读回断言；cov drv:511',
+    note: 'core『window.isDecorated returns boolean』 + wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』Float 读回断言；cov drv『win.isDecorated』',
   },
   {
     id: 'S1-051',
@@ -562,7 +567,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.scaleFactor'],
     cov: ['driver: win.scaleFactor'],
     manual: ['§36.1|Window DPI — inner/outer 尺寸与位置读取'],
-    note: 'wdpi『@tauri-apps/api/window.scaleFactor』 + MTD §36.1:741 判据①五项含 scaleFactor；cov drv:544',
+    note: 'wdpi『@tauri-apps/api/window.scaleFactor』 + MTD §36.1『Window DPI』 判据①五项含 scaleFactor；cov drv『win.scaleFactor』',
   },
   {
     id: 'S1-052',
@@ -572,7 +577,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.getAllWindows (main + created sub-window)'],
     cov: ['driver: win.getAllWindows'],
     plan: { kind: 'auto', batch: 'C3' },
-    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目——断 labels 含 main → 建子窗（WebviewWindowBuilder）→ 数组增长 + 含子窗 label → destroy → 2s 轮询 label 消失；与 S1-026 destroy 互补（026 销毁、052 枚举）；cov drv:667 盲调保留',
+    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目——断 labels 含 main → 建子窗（WebviewWindowBuilder）→ 数组增长 + 含子窗 label → destroy → 2s 轮询 label 消失；与 S1-026 destroy 互补（026 销毁、052 枚举）；cov drv『win.getAllWindows』 盲调保留',
   },
 
   // ── 窗口效果（5：5✅/0🟡）──
@@ -581,37 +586,41 @@ export const sowS1: SowItem[] = [
     section: '一',
     group: '窗口效果',
     name: '设置窗口效果',
+    partialAuto: 'positive-manual',
     std: ['window.setEffects (Blur/Acrylic) — negative control + live cycle'],
     cov: ['driver: win.setEffects.blur', 'side-replay: side.win.setEffects.acrylic', 'side-replay: side.win.setEffects.mica'],
-    note: 'core『window.setEffects (Blur/Acrylic) — negative control + live cycle』（auto，desktop 门控）+ MTD §19:409 自动用例注记（§十九头部引文行，非表格用例行）；cov drv:637 + side acrylic/mica(drv:971-977)',
+    note: 'core『window.setEffects (Blur/Acrylic) — negative control + live cycle』（auto，desktop 门控；1130 review T262R-8 登记 partialAuto——OHOS 无效果状态 getter：tauri vibrancy 桥 fire-and-forget（window-vibrancy/ohos.rs，错误只记日志不回传，set_window_effects 恒 Ok），auto 臂只承重「未知 effect 名必须拒绝（负控）+ 全周期后存活读回」，正向生效证据=manual §十九视觉行+hilog『[vibrancy] applied effect』日志，不折算 ✅）+ MTD §十九 自动用例注记（头部引文行，非表格用例行） 自动用例注记（§十九头部引文行，非表格用例行）；cov drv『win.setEffects.blur』 + side acrylic/mica(side『side.win.setEffects.acrylic』/『side.win.setEffects.mica』/『side.win.setEffects.blur+radius』)',
   },
   {
     id: 'S1-054',
     section: '一',
     group: '窗口效果',
     name: '设置模糊半径',
+    partialAuto: 'positive-manual',
     std: ['window.setEffects (Blur/Acrylic) — negative control + live cycle'],
     manual: ['§十九|Blur effect visible'],
-    note: 'core『window.setEffects (Blur/Acrylic) — negative control + live cycle』setEffects({effects:[Blur], radius:25})（同上用例内）+ MTD §十九:416 Blur radius=25 T0；同一用例覆盖两条',
+    note: 'core『window.setEffects (Blur/Acrylic) — negative control + live cycle』setEffects({effects:[Blur], radius:25})（同上用例内；1130 review T262R-8 登记 partialAuto——auto 臂不含效果生效断言（无 getter），本条 ✅ 由已验证文档行承重）+ MTD §十九『Blur effect visible』 Blur radius=25 T0；同一用例覆盖两条',
   },
   {
     id: 'S1-055',
     section: '一',
     group: '窗口效果',
     name: '设置亚克力效果',
+    partialAuto: 'positive-manual',
     std: ['window.setEffects (Blur/Acrylic) — negative control + live cycle'],
     manual: ['§十九|Acrylic effect visible'],
-    note: 'core『window.setEffects (Blur/Acrylic) — negative control + live cycle』Acrylic + MTD §十九:417 Acrylic T1；同一用例覆盖两条',
+    note: 'core『window.setEffects (Blur/Acrylic) — negative control + live cycle』Acrylic + MTD §十九『Acrylic effect visible』 Acrylic T1（1130 review T262R-8 登记 partialAuto——auto 臂不含效果生效断言（无 getter），本条 ✅ 由已验证文档行承重）；同一用例覆盖两条',
   },
   {
     id: 'S1-056',
     section: '一',
     group: '窗口效果',
     name: '清除窗口效果',
+    partialAuto: 'positive-manual',
     std: ['window.setEffects (Blur/Acrylic) — negative control + live cycle'],
     cov: ['driver: win.clearEffects', 'window setEffects/clearEffects retry (Effect enum in scope)'],
     manual: ['§十九|clearEffects removes blur'],
-    note: 'core『window.setEffects (Blur/Acrylic) — negative control + live cycle』clearEffects（同 auto 用例内）+ MTD §十九:418 clearEffects T0（双清除判据）；cov drv:640 + wox:189',
+    note: 'core『window.setEffects (Blur/Acrylic) — negative control + live cycle』clearEffects（同 auto 用例内；1130 review T262R-8 登记 partialAuto——auto 臂不含清除生效断言（无 getter），本条 ✅ 由已验证文档行承重）+ MTD §十九『clearEffects removes blur』 clearEffects T0（双清除判据）；cov drv『win.clearEffects』 + wox『window setEffects/clearEffects retry (Effect enum in scope)』',
   },
   {
     id: 'S1-057',
@@ -620,7 +629,7 @@ export const sowS1: SowItem[] = [
     name: '构建期窗口效果',
     std: ['vibrancy build-time effects (WindowBuilder::effects) — validated param + created'],
     manual: ['§十九|build-time Blur effect visible'],
-    note: 'core『vibrancy build-time effects (WindowBuilder::effects) — validated param + created』 + MTD §十九:419 build-time T0',
+    note: 'core『vibrancy build-time effects (WindowBuilder::effects) — validated param + created』 + MTD §十九『build-time Blur effect visible』 build-time T0',
   },
 
   // ── 窗口事件（5：3✅/2🟡）──
@@ -631,7 +640,7 @@ export const sowS1: SowItem[] = [
     name: '监听窗口调整',
     cov: ['driver: win.listen.onResized'],
     manual: ['§36.9|Watch Window Events — 事件监听'],
-    note: 'MTD §36.9:821 Watch Window Events T1（监听 Resized/Moved/FocusChanged，步骤+判据）；std 无 onResized 专条（core『on_window_event』仅数组断言）；cov drv:652',
+    note: 'MTD §36.9『Watch Window Events』 Watch Window Events T1（监听 Resized/Moved/FocusChanged，步骤+判据）；std 无 onResized 专条（core『on_window_event』仅数组断言）；cov drv『win.listen.onResized』',
   },
   {
     id: 'S1-059',
@@ -640,7 +649,7 @@ export const sowS1: SowItem[] = [
     name: '监听窗口移动',
     cov: ['driver: win.listen.onMoved'],
     manual: ['§36.9|Watch Window Events — 事件监听'],
-    note: 'MTD §36.9:821 同一行（Types 含 Moved）；cov drv:655',
+    note: 'MTD §36.9『Watch Window Events』 同一行（Types 含 Moved）；cov drv『win.listen.onMoved』',
   },
   {
     id: 'S1-060',
@@ -650,7 +659,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.onFocusChanged'],
     cov: ['driver: win.onFocusChanged'],
     manual: ['§36.1|Watch onFocusChanged — 聚焦变化事件'],
-    note: 'core『@tauri-apps/api/window.onFocusChanged』（unlisten 断言）+ MTD §36.1:744 T1；cov drv:658',
+    note: 'core『@tauri-apps/api/window.onFocusChanged』（unlisten 断言）+ MTD §36.1『Watch onFocusChanged』 T1；cov drv『win.onFocusChanged』',
   },
   {
     id: 'S1-061',
@@ -661,7 +670,7 @@ export const sowS1: SowItem[] = [
     cov: ['driver: win.onScaleChanged'],
     manual: ['§36.10|Watch ScaleChanged — 监听显示缩放变化'],
     plan: { kind: 'manual', batch: 'C3' },
-    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR 按钮（首次点击=起监听 scaleEvents 收集，二次点击=停听并报告命中）+ MTD §36.10 新行。真机第 4 轮（16:30-16:31）定性：改「显示大小」→ 0 事件。根因：系统链路完整（hilog onConfigurationUpdated 16:31:17.242 + VPR 1.9→2.2125 都到了），但 tao 的 scale 源=default_display_scaled_density（字体基准，display.rs:303），显示大小改变 VPR 而不改 scaledDensity → event_loop scale_should_forward 边沿守卫吞掉 → 0 JS 事件。判据改判：改系统「字体大小」（非「显示大小」）→ 事件到达即 PASS；显示大小不触发=已披露缺口（scale 源不跟踪 VPR，进披露清单）。须单独排程不与并发；cov drv:661 另路径保留。第 6 轮（19:24+）实测：字体大小切档仍 0 事件且新会话零 onConfigurationUpdated——第二层根因=应用未声明 fontSizeScale:followSystem（AppScope 无 configuration 引用，应用 scaledDensity 恒不随字体变）；同轮已补 AppScope profile configuration.json（followSystem）+ app.json5 挂载，卸载重装后第 7 轮复验。第 7 轮复验收官（19:37+）：followSystem 生效实证（UpdateConfiguration fontSizeScale 0.85 到达+EntryAbility onConfigurationUpdate 触发+AceFont parsedConfig 0.85，监听窗 19:37:27-42 完整覆盖切换时刻）仍 0 事件 → 第二层（应用配置）修复归档；第一层缺口定性收敛：tao 链各环代码全通（lifecycle.rs:448 Event::ConfigChanged→event_loop.rs:1320 边沿守卫→app.scale()=live NDK GetDefaultDisplayScaledDensity），字体档不动显示级 scaledDensity（配置快照 densitydpi 恒 xldpi）→ 维持已披露（0 事件=MTD 行预置判据②缺口形态；NDK 源值不变 vs NAPI 回调未达两假设该路径零埋点不可分，细分须临时埋点非本轮范围）。fix 批④（2026-11-10，用户拍板「修复 3,1,2,5,4」）：event_loop.rs ConfigChanged 臂改 config 驱动边沿+组合值 payload（composite=app.scale()×config.font_size_scale，字体档翻 font_size_scale 腿）→ 字体档事件应到达（MTD 行判据②由「0 事件缺口形态」修订为「事件应到达」，未归一行判据修订）；lifecycle.rs onConfigurationUpdate 前置埋点（window_id+font_size_scale）+ event_loop 臂内埋点（font_size_scale/app.scale()/composite/forward）即第 7 轮所述「临时埋点」落齐——NDK 源值不动/NAPI 回调未达两假设真机轮可分；payload 与 Window.scaleFactor()（裸显示密度）口径分立为披露（upstream 字体不入 scale factor）；「显示大小」/VPR 变化维持不转发=已披露（两腿都不动）',
+    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR 按钮（首次点击=起监听 scaleEvents 收集，二次点击=停听并报告命中）+ MTD §36.10 新行。真机第 4 轮（16:30-16:31）定性：改「显示大小」→ 0 事件。根因：系统链路完整（hilog onConfigurationUpdated 16:31:17.242 + VPR 1.9→2.2125 都到了），但 tao 的 scale 源=default_display_scaled_density（字体基准，display.rs default_display_scaled_density），显示大小改变 VPR 而不改 scaledDensity → event_loop scale_should_forward 边沿守卫吞掉 → 0 JS 事件。判据改判：改系统「字体大小」（非「显示大小」）→ 事件到达即 PASS；显示大小不触发=已披露缺口（scale 源不跟踪 VPR，进披露清单）。须单独排程不与并发；cov drv『win.onScaleChanged』 另路径保留。第 6 轮（19:24+）实测：字体大小切档仍 0 事件且新会话零 onConfigurationUpdated——第二层根因=应用未声明 fontSizeScale:followSystem（AppScope 无 configuration 引用，应用 scaledDensity 恒不随字体变）；同轮已补 AppScope profile configuration.json（followSystem）+ app.json5 挂载，卸载重装后第 7 轮复验。第 7 轮复验收官（19:37+）：followSystem 生效实证（UpdateConfiguration fontSizeScale 0.85 到达+EntryAbility onConfigurationUpdate 触发+AceFont parsedConfig 0.85，监听窗 19:37:27-42 完整覆盖切换时刻）仍 0 事件 → 第二层（应用配置）修复归档；第一层缺口定性收敛：tao 链各环代码全通（lifecycle.rs Event::ConfigChanged 派发→event_loop.rs scale_should_forward 边沿守卫→app.scale()=live NDK GetDefaultDisplayScaledDensity），字体档不动显示级 scaledDensity（配置快照 densitydpi 恒 xldpi）→ 维持已披露（0 事件=MTD 行预置判据②缺口形态；NDK 源值不变 vs NAPI 回调未达两假设该路径零埋点不可分，细分须临时埋点非本轮范围）。fix 批④（2026-11-10，用户拍板「修复 3,1,2,5,4」）：event_loop.rs ConfigChanged 臂改 config 驱动边沿+组合值 payload（composite=app.scale()×config.font_size_scale，字体档翻 font_size_scale 腿）→ 字体档事件应到达（MTD 行判据②由「0 事件缺口形态」修订为「事件应到达」，未归一行判据修订）；lifecycle.rs onConfigurationUpdate 前置埋点（window_id+font_size_scale）+ event_loop 臂内埋点（font_size_scale/app.scale()/composite/forward）即第 7 轮所述「临时埋点」落齐——NDK 源值不动/NAPI 回调未达两假设真机轮可分；payload 与 Window.scaleFactor()（裸显示密度）口径分立为披露（upstream 字体不入 scale factor）；「显示大小」/VPR 变化维持不转发=已披露（两腿都不动）',
   },
   {
     id: 'S1-062',
@@ -671,7 +680,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.onThemeChanged + setTheme round-trip'],
     cov: ['driver: win.onThemeChanged'],
     plan: { kind: 'auto', batch: 'C3' },
-    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目——theme() 读基线 → setTheme(对侧) → 读回全等 + 800ms 内事件 payload 全等 → finally unlisten+复归；降级预案：真机红（setTheme 不发事件或 mirror 不翻）→ 转 manual（§36.9:827 Set Theme 按钮已有）；§36.9:827 按钮只切主题不验事件，本条补事件臂；cov drv:664 保留',
+    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目——theme() 读基线 → setTheme(对侧) → 读回全等 + 800ms 内事件 payload 全等 → finally unlisten+复归；降级预案：真机红（setTheme 不发事件或 mirror 不翻）→ 转 manual（§36.9『Set Theme』 Set Theme 按钮已有）；§36.9『Set Theme』 按钮只切主题不验事件，本条补事件臂；cov drv『win.onThemeChanged』 保留',
   },
 
   // ── 子窗口（Float）（8：5✅/3🟡）──
@@ -686,7 +695,7 @@ export const sowS1: SowItem[] = [
     ],
     cov: ['driver: float.setSize+setPosition'],
     manual: ['§36.5|setOuterPosition — 子窗口位置移动', '§36.5|setInnerSize — 子窗口缩放与还原'],
-    note: 'wops『float window setInnerSize exact readback (decor=0)』（精确读回断言）+ core『float sub-window hide+show+center (visibility mirror asserted)』 + MTD §36.5:778/779 T0；cov float.setSize+setPosition(drv:673)',
+    note: 'wops『float window setInnerSize exact readback (decor=0)』（精确读回断言）+ core『float sub-window hide+show+center (visibility mirror asserted)』 + MTD §36.5『setOuterPosition』 / §36.5『setInnerSize』 T0；cov float.setSize+setPosition(drv『float.setSize+setPosition』)',
   },
   {
     id: 'S1-064',
@@ -695,7 +704,7 @@ export const sowS1: SowItem[] = [
     name: '最大化子窗口',
     cov: ['driver: float.maximize+unmaximize'],
     manual: ['§36.3|Create Decorated Window — 带标题栏子窗口（装饰按钮靶窗）'],
-    note: 'MTD §36.3:759 Create Decorated T0 步骤③「□ 最大化再 ❐ 还原…还原位置不漂移」；路径=自绘标题栏 □/❐（非 maximize API）；cov float.maximize+unmaximize(drv:676)',
+    note: 'MTD §36.3『Create Decorated Window』 Create Decorated T0 步骤③「□ 最大化再 ❐ 还原…还原位置不漂移」；路径=自绘标题栏 □/❐（非 maximize API）；cov float.maximize+unmaximize(drv『float.maximize+unmaximize』)',
   },
   {
     id: 'S1-065',
@@ -705,7 +714,7 @@ export const sowS1: SowItem[] = [
     std: ['window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)'],
     cov: ['driver: float.minimize+unminimize'],
     manual: ['§36.5|Minimize (2s restore) — 最小化自动恢复'],
-    note: 'wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』③ minimize→show round-trip 断言+ MTD §36.5:781 互补；cov float.minimize+unminimize(drv:679)',
+    note: 'wops『window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)』③ minimize→show round-trip 断言+ MTD §36.5『Minimize (2s restore)』 互补；cov float.minimize+unminimize(drv『float.minimize+unminimize』)',
   },
   {
     id: 'S1-066',
@@ -715,7 +724,7 @@ export const sowS1: SowItem[] = [
     std: ['float sub-window toggleMaximize (isMaximized mirror asserted)'],
     cov: ['driver: float.toggleMaximize'],
     plan: { kind: 'auto', batch: 'C3' },
-    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目——子窗 toggleMaximize() → 2s 轮询 isMaximized===true → 再 toggle → 轮询 false（finally destroy）；S1-026/064（maximize/unmaximize setter）+ 本条（toggle 惯用形态）互补；§36.3:759 标题栏路径（视觉判据）非该 API；cov drv:682 盲调保留',
+    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目——子窗 toggleMaximize() → 2s 轮询 isMaximized===true → 再 toggle → 轮询 false（finally destroy）；S1-026/064（maximize/unmaximize setter）+ 本条（toggle 惯用形态）互补；§36.3『Create Decorated Window』 标题栏路径（视觉判据）非该 API；cov drv『float.toggleMaximize』 盲调保留',
   },
   {
     id: 'S1-067',
@@ -725,7 +734,7 @@ export const sowS1: SowItem[] = [
     std: ['float sub-window setEnabled (OHOS rejection contract)'],
     cov: ['driver: float.setEnabled.toggle', 'driver: win.isEnabled'],
     plan: { kind: 'auto', batch: 'C3' },
-    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目。真机第 4 轮（16:21）定性：runtime error「setEnabled is not supported on OpenHarmony」——设计内契约（window/mod.rs:29 #225：dispatcher 提前报错而非静默 no-op；isEnabled 恒 true，mod.rs:40 无系统态可查）。改判=必然拒绝探针（C1b runtimeDir 先例）：断言拒绝信息含 not supported on OpenHarmony + 断言静默成功=no-op 家族回归；cov drv:685/538 盲调保留',
+    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目。真机第 4 轮（16:21）定性：runtime error「setEnabled is not supported on OpenHarmony」——设计内契约（window/mod.rs set_enabled 的 #225 契约：dispatcher 提前报错而非静默 no-op；isEnabled 恒 true（is_enabled 无系统态可查））。改判=必然拒绝探针（C1b runtimeDir 先例）：断言拒绝信息含 not supported on OpenHarmony + 断言静默成功=no-op 家族回归；cov drv『float.setEnabled.toggle』/『win.isEnabled』 盲调保留',
   },
   {
     id: 'S1-068',
@@ -738,7 +747,7 @@ export const sowS1: SowItem[] = [
       'ut_already_destroyed_idempotent_ack',
     ],
     cov: ['driver: float.destroy'],
-    note: 'zomb:174/203/233（确认式移除断言）；cov float.destroy(drv:688)',
+    note: 'zomb『ut_subwindow_destroy_success_confirmed_removal』/『ut_window_destroy_message_confirmed_removal』/『ut_already_destroyed_idempotent_ack』（确认式移除断言）；cov float.destroy(drv『float.destroy』)',
   },
   {
     id: 'S1-069',
@@ -748,7 +757,7 @@ export const sowS1: SowItem[] = [
     std: ['float sub-window hide+show+center (visibility mirror asserted)'],
     cov: ['driver: float.hide+show+center smoke (hide() dispatch outcome unverifiable from JS)'],
     plan: { kind: 'auto', batch: 'C1a', reason: 'cov 批 702-796 真断言整体平移' },
-    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目（断言集与 cov drv:702-796 同源：hide 必 resolve 防门泄漏 + isVisible 镜像 2s 轮询 + show + center + destroy 兜底，timeout 8000 side-effect）；主窗 hide 契约拒绝（#237/#241 kind-split）不受影响',
+    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目（断言集与 cov drv『float.destroy』 同源：hide 必 resolve 防门泄漏 + isVisible 镜像 2s 轮询 + show + center + destroy 兜底，timeout 8000 side-effect）；主窗 hide 契约拒绝（#237/#241 kind-split）不受影响',
   },
   {
     id: 'S1-070',
@@ -757,7 +766,7 @@ export const sowS1: SowItem[] = [
     name: '子窗口置顶聚焦',
     cov: ['driver: float.setFocus+alwaysOnTop', 'float window dragging (startDragging/startResizeDragging)'],
     manual: ['§十八|Window Focus 多窗口层级验证'],
-    note: 'MTD §十八:402 T0（子窗口 setFocus→raiseToAppTop 层级+hilog 判据，2026-08-31 PASS）；std wops『window cursor smoke (E group, no getter)』setFocus smoke 为主窗（不录入）；cov float.setFocus+alwaysOnTop(drv:803) + wox:179',
+    note: 'MTD §十八『Window Focus 多窗口层级验证』 T0（子窗口 setFocus→raiseToAppTop 层级+hilog 判据，2026-08-31 PASS）；std wops『window cursor smoke (E group, no getter)』setFocus smoke 为主窗（不录入）；cov float.setFocus+alwaysOnTop(drv『float.setFocus+alwaysOnTop』) + wox『float window dragging (startDragging/startResizeDragging)』',
   },
 
   // ── 显示器与 DPI（10：8✅/2🟡）──
@@ -769,7 +778,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.currentMonitor', 'ohos-adapter.monitor.real-size'],
     cov: ['driver: win.currentMonitor'],
     manual: ['§36.1|currentMonitor — 分辨率/缩放/位置'],
-    note: 'core『@tauri-apps/api/window.currentMonitor』（non-null+size/position 断言，desktop 门控）+ adp:33 ohos-adapter.monitor.real-size + MTD §36.1:742 T1；cov drv:547',
+    note: 'core『@tauri-apps/api/window.currentMonitor』（non-null+size/position 断言，desktop 门控）+ adapter『ohos-adapter.monitor.real-size』 ohos-adapter.monitor.real-size + MTD §36.1『currentMonitor』 T1；cov drv『win.currentMonitor』',
   },
   {
     id: 'S1-072',
@@ -779,7 +788,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.availableMonitors'],
     cov: ['driver: win.availableMonitors', 'monitors: current/primary/available/fromPoint/cursorPosition'],
     plan: { kind: 'auto', batch: 'C1a', reason: 'wox 65/73 已真断言平移' },
-    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目（wox:65/73 Array.isArray 收紧为逐项形态：name string + size.width>0 + scaleFactor>0 + position 存在；skipOnMobile=cfg(desktop) 门控同 currentMonitor 条目）',
+    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目（wox『monitors: current/primary/available/fromPoint/cursorPosition』 Array.isArray 收紧为逐项形态：name string + size.width>0 + scaleFactor>0 + position 存在；skipOnMobile=cfg(desktop) 门控同 currentMonitor 条目）',
   },
   {
     id: 'S1-073',
@@ -789,7 +798,7 @@ export const sowS1: SowItem[] = [
     std: ['@tauri-apps/api/window.primaryMonitor (null-or-valid contract)'],
     cov: ['driver: win.primaryMonitor', 'monitors: current/primary/available/fromPoint/cursorPosition'],
     plan: { kind: 'auto', batch: 'C3' },
-    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目——null（OHOS 不报 primary 为契约允许，不假失败）或合法对象（size.width>0+scaleFactor>0 双断言）；skipOnMobile；与 S1-075 currentMonitor（主窗所在屏）互补；cov drv:553+wox:64 盲调保留',
+    note: 'C3 已落地（2026-11-10）：core.ts 新 std 条目——null（OHOS 不报 primary 为契约允许，不假失败）或合法对象（size.width>0+scaleFactor>0 双断言）；skipOnMobile；与 S1-075 currentMonitor（主窗所在屏）互补；cov drv『win.primaryMonitor』+wox『monitors: current/primary/available/fromPoint/cursorPosition』 盲调保留',
   },
   {
     id: 'S1-074',
@@ -798,7 +807,7 @@ export const sowS1: SowItem[] = [
     name: '按点查显示器',
     cov: ['driver: win.monitorFromPoint'],
     manual: ['§二十七|monitor_from_point — 边界判定'],
-    note: 'MTD §二十七:551 monitor_from_point 边界判定 T1（五行 ALL PASS 判据，2026-08-31 PASS）+ TR monitorFromPoint 按钮(2342/2360/4043)；cov drv:556',
+    note: 'MTD §二十七『monitor_from_point』 monitor_from_point 边界判定 T1（五行 ALL PASS 判据，2026-08-31 PASS）+ TR monitorFromPoint 按钮(2342/2360/4043)；cov drv『win.monitorFromPoint』',
   },
   {
     id: 'S1-075',
@@ -806,7 +815,7 @@ export const sowS1: SowItem[] = [
     group: '显示器与 DPI',
     name: '读取显示器尺寸',
     std: ['@tauri-apps/api/window.currentMonitor', 'ohos-adapter.monitor.real-size'],
-    note: 'core『@tauri-apps/api/window.currentMonitor』monitor.size>0 断言 + adp:39-51 size>0+连续调用稳定断言',
+    note: 'core『@tauri-apps/api/window.currentMonitor』monitor.size>0 断言 + adapter『ohos-adapter.monitor.real-size』 size>0+连续调用稳定断言',
   },
   {
     id: 'S1-076',
@@ -815,7 +824,7 @@ export const sowS1: SowItem[] = [
     name: '查询屏幕刷新率',
     std: ['ohos-adapter.monitor.refresh-rate'],
     manual: ['§二十七|display_refresh_rate — 刷新率探针'],
-    note: 'adp:61（auto，refresh_rate>0 正则断言）+ MTD §二十七:552 T1 + TR:4044 Display Refresh Rate 按钮（probe+rAF 交叉验证）',
+    note: 'adapter『ohos-adapter.monitor.refresh-rate』（auto，refresh_rate>0 正则断言）+ MTD §二十七『display_refresh_rate』 T1 + TR Display Refresh Rate 按钮（probe+rAF 交叉验证）',
   },
   {
     id: 'S1-077',
@@ -824,7 +833,7 @@ export const sowS1: SowItem[] = [
     name: '判定显示器边界',
     cov: ['bad-input: bad.monitorFromPoint.far'],
     manual: ['§二十七|monitor_from_point — 边界判定'],
-    note: 'MTD §二十七:551 同一行（屏内 Some/屏外 None 半开区间判定）；与「按点查显示器」同一用例覆盖两条；cov bad.monitorFromPoint.far(drv:1082)',
+    note: 'MTD §二十七『monitor_from_point』 同一行（屏内 Some/屏外 None 半开区间判定）；与「按点查显示器」同一用例覆盖两条；cov bad.monitorFromPoint.far(bad『bad.monitorFromPoint.far』)',
   },
   {
     id: 'S1-078',
@@ -851,7 +860,7 @@ export const sowS1: SowItem[] = [
       '@tauri-apps/api/dpi.PhysicalPosition.constructor+toLogical',
       '@tauri-apps/api/dpi.LogicalPosition.constructor+toPhysical',
     ],
-    note: 'dpi:20 PhysicalSize.toLogical + 43 LogicalSize.toPhysical + 55/65 Position 互转（四例）',
+    note: 'dpi『@tauri-apps/api/dpi.PhysicalSize.toLogical』 PhysicalSize.toLogical + 43 LogicalSize.toPhysical + 55/65 Position 互转（四例）',
   },
 
   // ── 光标（7：7✅/0🟡）──
@@ -869,7 +878,7 @@ export const sowS1: SowItem[] = [
       '§36.2|Get Cursor Position — 光标坐标读取',
       '§三十八|cursor-position-freshness 注入式真值（段 0-3 真机段）',
     ],
-    note: 'core『@tauri-apps/api/window.cursorPosition』 + MTD §36.2:750 T1 + MTD §三十八 cursor-position-freshness 行（契约+fail-safe 纪律章）；adp:214 cursor-position-freshness 为 category:manual 锚点条目（存档协议）；cov drv:598',
+    note: 'core『@tauri-apps/api/window.cursorPosition』 + MTD §36.2『Get Cursor Position』 T1 + MTD §三十八 cursor-position-freshness 行（契约+fail-safe 纪律章）；adapter『ohos-adapter.window.cursor-position-freshness』 cursor-position-freshness 为 category:manual 锚点条目（存档协议）；cov drv『win.cursorPosition』',
   },
   {
     id: 'S1-082',
@@ -879,7 +888,7 @@ export const sowS1: SowItem[] = [
     std: ['window cursor smoke (E group, no getter)'],
     cov: ['driver: win.setCursorIcon'],
     manual: ['§36.8|Cycle CursorIcon — 光标样式循环'],
-    note: 'wops『window cursor smoke (E group, no getter)』setCursorIcon 9 种循环 smoke（desktop 门控）+ MTD §36.8:812 Cycle CursorIcon T1；cov drv:592',
+    note: 'wops『window cursor smoke (E group, no getter)』setCursorIcon 9 种循环 smoke（desktop 门控）+ MTD §36.8『Cycle CursorIcon』 Cycle CursorIcon T1；cov drv『win.setCursorIcon』',
   },
   {
     id: 'S1-083',
@@ -889,7 +898,7 @@ export const sowS1: SowItem[] = [
     std: ['window cursor smoke (E group, no getter)'],
     cov: ['driver: win.setCursorVisible'],
     manual: ['§36.8|setCursorVisible(false) — 光标全局隐藏'],
-    note: 'wops『window cursor smoke (E group, no getter)』smoke + MTD §36.8:811 T0（全局隐藏+3s 恢复判据）；cov drv:589',
+    note: 'wops『window cursor smoke (E group, no getter)』smoke + MTD §36.8『setCursorVisible(false)』 T0（全局隐藏+3s 恢复判据）；cov drv『win.setCursorVisible』',
   },
   {
     id: 'S1-084',
@@ -899,7 +908,7 @@ export const sowS1: SowItem[] = [
     std: ['version-gate negative probes (print API 14 / setCursorGrab API 22)'],
     cov: ['driver: win.setCursorGrab'],
     manual: ['§36.9|setCursorGrab — 光标锁定窗口'],
-    note: 'wops『version-gate negative probes (print API 14 / setCursorGrab API 22)』version-gate 负断言（<API22 必拒+错误文案断言）+ MTD §36.9:820 setCursorGrab T0（锁定/失焦解锁判据）；cov drv:595',
+    note: 'wops『version-gate negative probes (print API 14 / setCursorGrab API 22)』version-gate 负断言（<API22 必拒+错误文案断言）+ MTD §36.9『setCursorGrab』 setCursorGrab T0（锁定/失焦解锁判据）；cov drv『win.setCursorGrab』',
   },
   {
     id: 'S1-085',
@@ -909,7 +918,7 @@ export const sowS1: SowItem[] = [
     std: ['window.setIgnoreCursorEvents smoke', 'set_ignore_cursor_events is no-op (OHOS platform limit)'],
     cov: ['driver: win.setIgnoreCursorEvents'],
     manual: ['§二十八|setIgnoreCursorEvents(true) 触摸穿透'],
-    note: 'wops『window.setIgnoreCursorEvents smoke』smoke + core『set_ignore_cursor_events is no-op (OHOS platform limit)』（平台契约）+ MTD §二十八 按钮路径；cov drv:601',
+    note: 'wops『window.setIgnoreCursorEvents smoke』smoke + core『set_ignore_cursor_events is no-op (OHOS platform limit)』（平台契约）+ MTD §二十八 按钮路径；cov drv『win.setIgnoreCursorEvents』',
   },
   {
     id: 'S1-086',
@@ -917,7 +926,7 @@ export const sowS1: SowItem[] = [
     group: '光标',
     name: '穿透鼠标点击',
     manual: ['§二十八|setIgnoreCursorEvents(true) 触摸穿透'],
-    note: 'MTD §二十八:583 T0（overlay 触摸穿透+`SetTouchable: id:N,0` hilog 判据，2026-08-31 PASS）；TR 专用按钮 Overlay Ignore Cursor',
+    note: 'MTD §二十八『setIgnoreCursorEvents(true) 触摸穿透』 T0（overlay 触摸穿透+`SetTouchable: id:N,0` hilog 判据，2026-08-31 PASS）；TR 专用按钮 Overlay Ignore Cursor',
   },
   {
     id: 'S1-087',
@@ -925,7 +934,7 @@ export const sowS1: SowItem[] = [
     group: '光标',
     name: '穿透悬停事件',
     manual: ['§二十八|setIgnoreCursorEvents hover 穿透 + API 版本'],
-    note: 'MTD §二十八:584 T1（hover 穿透+API 15 分支判据）',
+    note: 'MTD §二十八『setIgnoreCursorEvents hover 穿透』 T1（hover 穿透+API 15 分支判据）',
   },
 
   // ── 窗口拖拽（1：0✅/1🟡）──
@@ -939,6 +948,6 @@ export const sowS1: SowItem[] = [
     manual: ['§36.10|Window Dragging — 窗口拖拽'],
     contract: 'reject', // 1127 诚实分档：判据=显式契约拒绝（真实拖拽能力由手动体验行承载，见 note）
     plan: { kind: 'manual', batch: 'C3' },
-    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR startDragging 按钮 + MTD §36.10 新行。真机第 4 轮（16:32）定性：显式契约拒绝「startDragging is not supported on OpenHarmony」（ohos_unsupported 家族，lib.rs:3083）——功能存在但调用上下文约束：ArkTS startMoving 只能在触摸按下回调内调用（子窗标题栏拖拽真机已验证可用），JS 命令上下文不满足前置 → 显式拒绝。判据改判=点击后日志出现 not supported 即 PASS（真实拖拽能力由 §二十一:442/§36.1:741 手动拖拽体验行承载）；startResizeDragging<API20 版本门负断言（wox:147/170-173）保留在 cov',
+    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR startDragging 按钮 + MTD §36.10 新行。真机第 4 轮（16:32）定性：显式契约拒绝「startDragging is not supported on OpenHarmony」（ohos_unsupported 家族，runtime-wry lib.rs start_dragging）——功能存在但调用上下文约束：ArkTS startMoving 只能在触摸按下回调内调用（子窗标题栏拖拽真机已验证可用），JS 命令上下文不满足前置 → 显式拒绝。判据改判=点击后日志出现 not supported 即 PASS（真实拖拽能力由 §二十一『窗口缩放后底部内容完整』/§36.1『Window DPI』 手动拖拽体验行承载）；startResizeDragging<API20 版本门负断言（wox float window dragging 用例的 startResizeDragging 版本门臂）保留在 cov',
   },
 ];

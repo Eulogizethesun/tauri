@@ -1,7 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 
 export type TestStatus = 'pass' | 'fail' | 'skip';
-export type TestCategory = 'auto' | 'side-effect' | 'manual' | 'driver';
+// 'fsprobe': runs like 'auto' but marks an arbitration probe — a test whose
+// pass/fail contract is narrow (e.g. exit-path consistency) while the wider
+// observation is recorded via console/hilog evidence for offline reading
+// (kept as its own category so registries and reports can tell probes apart
+// from ordinary auto cases; review tauri#262 T262R-10 — it must stay in this
+// union or `tsc`/`svelte-check` reject core.ts's `category: 'fsprobe'`).
+export type TestCategory = 'auto' | 'side-effect' | 'manual' | 'driver' | 'fsprobe';
 
 export interface TestCase {
   name: string;

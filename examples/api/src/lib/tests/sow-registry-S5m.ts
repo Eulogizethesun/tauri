@@ -180,9 +180,10 @@ export const sowS5m: SowItem[] = [
     section: '五菜单',
     group: '菜单项类型',
     name: '预定义·粘贴',
+    partialAuto: 'shallow-api',
     std: ['@tauri-apps/api/menu.PredefinedMenuItem.paste'],
     manual: ['§2.1|Menu Edit→Paste — 预定义粘贴'],
-    note: 'OHOS 剪贴板读权限平台限制，粘贴结果当前无法人工验证',
+    note: 'OHOS 剪贴板读权限平台限制，粘贴结果当前无法人工验证。1130 review T262R-5 登记 partialAuto:「shallow-api」——唯一 std 锚『@tauri-apps/api/menu.PredefinedMenuItem.paste』只构造预定义菜单项（浅 API 面用例），不验证粘贴行为本身；本条与同族 S5M-074（无 std 锚，docSkip 档）口径对齐，不再一条 ✅ 一条拒答',
   },
   {
     id: 'S5M-025',
@@ -268,7 +269,7 @@ export const sowS5m: SowItem[] = [
       '@tauri-apps/api/menu.PredefinedMenuItem.about_exec',
     ],
     manual: ['§2.1|About Dialog — 预定义关于对话框'],
-    note: 'P0-3 孤儿 about_exec 落名分（2026-11-10）：点击人验臂经 §2.1 新行承载（复用 MenuBar Show 按钮恢复的默认菜单 Help→About → ArkTS showAlertDialog，NativeAbility.ets:703）；about_exec_auto 已断构造+popup+items（side-effect）。同日第 5 轮真机归一：hilog 点击链（menuClickHandler id=226 → handleItemClick predefinedType=about → executor 执行、无失败日志=成功路径静默）+ 用户确认弹窗出现 → §2.1 行 ✅',
+    note: 'P0-3 孤儿 about_exec 落名分（2026-11-10）：点击人验臂经 §2.1 新行承载（复用 MenuBar Show 按钮恢复的默认菜单 Help→About → ArkTS showAlertDialog，NativeAbility.ets showAlertDialog）；about_exec_auto 已断构造+popup+items（side-effect）。同日第 5 轮真机归一：hilog 点击链（menuClickHandler id=226 → handleItemClick predefinedType=about → executor 执行、无失败日志=成功路径静默）+ 用户确认弹窗出现 → §2.1 行 ✅',
   },
   {
     id: 'S5M-035',
@@ -436,7 +437,7 @@ export const sowS5m: SowItem[] = [
     std: ['@tauri-apps/api/menu.Menu.default'],
     cov: ['driver: menu.Menu.default'],
     plan: { kind: 'auto', batch: 'C5' },
-    note: 'C5 已落地（2026-11-10）：menu.ts Menu.default 用例——断 id 非空 + items() 数组 + 长度≥2（Window/Help 下界）+ 逐项 id 非空 string；Rust 侧 Menu::default（menu.rs:187）非 macOS 为 Edit/Window/Help 三个 Submenu（OHOS target_os=linux 与 Linux 上游同枝跳过 File）；不挂 app/window menu（纯构造断言，set_as_* 由 S5M-051/manual 行承载）；cov 盲调保留',
+    note: 'C5 已落地（2026-11-10）：menu.ts Menu.default 用例——断 id 非空 + items() 数组 + 长度≥2（Window/Help 下界）+ 逐项 id 非空 string；Rust 侧 Menu::default（menu.rs Menu::default 模板块）非 macOS 为 Edit/Window/Help 三个 Submenu（OHOS target_os=linux 与 Linux 上游同枝跳过 File）；不挂 app/window menu（纯构造断言，set_as_* 由 S5M-051/manual 行承载）；cov 盲调保留',
   },
   {
     id: 'S5M-053',

@@ -3,26 +3,34 @@
 //
 // 用法：
 //   node scripts/sow-check.mjs            # 全量校验（exit 0=绿，1=红，2=降级跑非全绿口径）；
-//                                        #   默认即严格档（三件套/plan-gap 由 WARN 升 FAIL）
-//   node scripts/sow-check.mjs --selftest # 变异红臂：5 个内置变异逐一必须令 verify 报错
+//                                        #   默认即严格档（三件套/plan-gap 由 WARN 升 FAIL；
+//                                        #   reverse-orphan 未引用漂移=ERROR，白名单外新行必拦）
+//   node scripts/sow-check.mjs --selftest # 变异红臂：6 个内置变异逐一必须令 verify 报错
 //   node scripts/sow-check.mjs --json out.json   # 附带 JSON 账目落盘
-//   node scripts/sow-check.mjs --loose    # 宽档（三件套/plan-gap 只 WARN；旧默认档）
+//   node scripts/sow-check.mjs --loose    # 宽档（三件套/plan-gap/reverse-orphan 只 WARN；旧默认档）
+//   node scripts/sow-check.mjs --reverse-orphan=warn  # 仅 reverse-orphan 降 WARNING（其余保持严格；本地排查用）
 //   node scripts/sow-check.mjs --allow-degraded  # 显式接受降级跑（降级档且无 catalog 错误时才 exit 0）
 //
-// 求值主路径：glob 解析 esbuild（tauri\node_modules\.pnpm\esbuild@*）→ bundle 两个入口
-// （src/lib/tests/index.ts 契件 barrel + src/lib/tests/sow-registry.ts 注册表）→ CJS 内存求值。
-// esbuild 不可达时降级为正则提取（degraded:true，仅存在性检查；name 重复或数量=0 仍硬 FAIL）。
+// 求值主路径：glob 解析 esbuild（tauri\node_modules\.pnpm\esbuild@*；CI 可经
+// SOW_ESBUILD_PATH 显式指定入口）→ bundle 两个入口（src/lib/tests/index.ts 契
+// 约 barrel + src/lib/tests/sow-registry.ts 注册表）→ CJS 内存求值；@tauri-apps/*
+// 标记 external + 吸收桩（见 bundleEval 注释），因此不依赖 node_modules 里的
+// @tauri-apps 包本体。esbuild 不可达时降级为正则提取（degraded:true，仅存在性
+// 检查；name 重复或数量=0 仍硬 FAIL）。
 // 降级档默认 fail-closed：exit 2（≠全绿口径），--allow-degraded 显式 opt-in 才 exit 0。
 //
-// 判定六档（推导，不手填）：✅=有 std 非 manual 锚 或 有非拒答文档行；⏭contract=条目登记
+// 判定七档（推导，不手填）：✅=有 std 非 manual 锚 或 有非拒答文档行；⏭partialAuto=条目登记
+// partialAuto 且无已验证文档行（std 锚可运行但断言不完整承重：正向仅 manual 可验/运行期 skip/
+// 浅 API 面）；⏭contract=条目登记
 // contract:'reject'（PASS 判据=平台显式拒绝/契约性 no-op/定义性缺席）；⏭docSkip=文档锚全是
 // 拒答行（平台限制 SKIP / 当前无法验证）；🟡=仅 cov；⚠️=仅 manual 锚无文档行；❌=全空；
-// plan.kind='excluded' 单列。对账目标 = SOW_BASELINE_1127（1127 诚实分档口径）。
+// plan.kind='excluded' 单列。对账目标 = SOW_BASELINE_1130（1130 诚实分档口径）。
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SOW_REVERSE_ORPHAN_ALLOW } from './sow-reverse-orphan-allow.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const API_DIR = path.resolve(__dirname, '..');
@@ -43,6 +51,11 @@ const ALL_ARRAYS = [...STD_ARRAYS, ...COV_ARRAYS];
 
 // ─── 1. esbuild 解析（pnpm 版本目录漂移用 glob 兜住） ────────────────────────
 export function resolveEsbuild() {
+  // CI 显式入口（ohos-pr-review.yml 的 sow-registry-check job）：全新 checkout
+  // 没有 pnpm workspace，job 只独立安装 esbuild 并经 SOW_ESBUILD_PATH 指定
+  // 其入口文件（<dir>/node_modules/esbuild/lib/main.js）。本地不设此变量不受影响。
+  const envPath = process.env.SOW_ESBUILD_PATH;
+  if (envPath && fs.existsSync(envPath)) return envPath;
   const req = createRequire(path.join(TAURI_ROOT, 'package.json'));
   try {
     return req.resolve('esbuild');
@@ -71,11 +84,32 @@ export async function bundleEval(entryPath, esbuildPath) {
     platform: 'browser',
     write: false,
     logLevel: 'silent',
+    // @tauri-apps/* 标记 external（review tauri#262 T262R-12）：本门只提取用例
+    // 名/分类做存在性与账目校验，这些导入只出现在用例 fn 闭包内（求值期不可达
+    // ——本地跑真包时模块顶层的求值行为也一样不含 API 调用）。external 后本脚
+    // 本只依赖 esbuild 本体：CI（ohos-pr-review.yml 的 sow-registry-check job）
+    // 全新 checkout 没有 pnpm workspace 安装、也没有 packages/api 的 dist 与
+    // plugins-workspace 的 dist-js 构建产物（file: 依赖目标，git 不入库），
+    // 照样能跑 `npm run sow:check`。
+    external: ['@tauri-apps/*'],
     // import.meta.env 只出现在函数体内（driver-generated.ts:962），CJS 下被 esbuild 摦平，不求值不触发
   });
   const code = result.outputFiles.map((f) => f.text).join('\n');
   const mod = { exports: {} };
-  const requireShim = (p) => { throw new Error(`[sow-check] unexpected require('${p}') in bundled output (should be fully bundled)`); };
+  // external 的 @tauri-apps/* 用吸收桩（任意属性/调用都吸收成新桩——闭包内的
+  // 引用永不被求值）；其余 require 一律抛错：相对导入必须被完整 bundle（原守卫保留）。
+  const stub = () => new Proxy(function stub() {}, {
+    get: (_t, p) => {
+      if (p === 'then') return undefined; // 避免被 await 误判为 thenable
+      if (p === Symbol.toPrimitive) return () => '';
+      return stub();
+    },
+    apply: () => stub(),
+  });
+  const requireShim = (p) => {
+    if (/^@tauri-apps\//.test(p)) return stub();
+    throw new Error(`[sow-check] unexpected require('${p}') in bundled output (should be fully bundled)`);
+  };
   new Function('module', 'exports', 'require', code)(mod, mod.exports, requireShim);
   return mod.exports;
 }
@@ -211,7 +245,7 @@ function extractWrapManual() {
 }
 
 // ─── 5. 核心校验（纯函数：selftest 变异的就是这里的输入） ──────────────────────
-export function verify({ registry, expectedCounts, baseline, catalog, docRows, wrapManualNames, strictThreePiece = false }) {
+export function verify({ registry, expectedCounts, baseline, catalog, docRows, wrapManualNames, strictThreePiece = false, reverseOrphanAllow = new Set(), reverseOrphanStrict = true }) {
   const errors = [];
   const warnings = [];
   const byName = new Map();
@@ -277,13 +311,20 @@ export function verify({ registry, expectedCounts, baseline, catalog, docRows, w
     }
   }
 
-  // 5.3 六档推导 + 账目（review tauri#262 item 11：ok 拆出两支诚实档——
+  // 5.3 七档推导 + 账目（review tauri#262 item 11：ok 拆出两支诚实档——
   //   contract=条目登记 contract:'reject'（PASS 判据=平台显式拒绝/契约性 no-op/定义性缺席），
-  //   docSkip=文档锚全是拒答行。判据不变，变的是「拒答也折算 ✅」的注水口径被拆出来单列。
-  //   两档均输出 warning 行（常显，不静默），且不触发 [orphan]/[missing]——它们自带处置。）
-  const tally = { ok: 0, contract: 0, docSkip: 0, covOnly: 0, manualOnly: 0, missing: 0, excluded: 0 };
+  //   docSkip=文档锚全是拒答行。review T262R-5/T262R-8 再拆 partialAuto 档——
+  //   条目登记 partialAuto（'positive-manual'|'runtime-skip'|'shallow-api'）且无
+  //   已验证（非拒答）文档行：std 锚可运行但断言不完整承重，auto 侧不折算 ✅。
+  //   三档均输出 warning 行（常显，不静默），且不触发 [orphan]/[missing]——它们自带处置。）
+  const tally = { ok: 0, partialAuto: 0, contract: 0, docSkip: 0, covOnly: 0, manualOnly: 0, missing: 0, excluded: 0 };
   const perSection = {};
   const orphanCandidates = [];
+  const PARTIAL_AUTO_DESC = {
+    'positive-manual': '正向生效仅 manual/视觉（或 hilog）可验——OHOS 无效果状态 getter（vibrancy 桥 fire-and-forget）',
+    'runtime-skip': '承重臂在目标设备运行期 skip',
+    'shallow-api': '唯一 std 锚是浅 API 面用例（构造/不抛），不验证本条行为',
+  };
   for (const it of registry) {
     const stdRefs = (it.std || []).map((n) => byName.get(n)).filter(Boolean);
     const hasRunnableStd = stdRefs.some((t) => t.category !== 'manual');
@@ -296,17 +337,27 @@ export function verify({ registry, expectedCounts, baseline, catalog, docRows, w
     const hasCov = (it.cov || []).some((n) => byName.get(n)?.layer === 'cov');
     const isExcluded = it.plan?.kind === 'excluded';
     const isContract = it.contract === 'reject';
+    // partialAuto 只降级「凭 std 折算」的 ✅：有已验证文档行的条目仍按文档行判 ✅
+    //（std 锚的承重范围以 note 披露为准，登记字段保留以防文档行日后被撤）。
+    const isPartialAutoDemoted = Boolean(it.partialAuto) && !hasDocPass;
+    if (it.partialAuto && !PARTIAL_AUTO_DESC[it.partialAuto]) {
+      errors.push(`[ref] ${it.id} partialAuto 登记值不合法: '${it.partialAuto}'（须为 positive-manual/runtime-skip/shallow-api）`);
+    }
     let verdict;
     if (isExcluded) verdict = 'excluded';
     else if (isContract) verdict = 'contract';
+    else if (isPartialAutoDemoted && hasRunnableStd) verdict = 'partialAuto';
     else if (hasRunnableStd || hasDocPass) verdict = 'ok';
     else if (hasDocSkipOnly) verdict = 'docSkip';
     else if (hasCov) verdict = 'covOnly';
     else if (hasManualAnchor) verdict = 'manualOnly';
     else verdict = 'missing';
     tally[verdict]++;
-    perSection[it.section] = perSection[it.section] || { ok: 0, contract: 0, docSkip: 0, covOnly: 0, manualOnly: 0, missing: 0, excluded: 0 };
+    perSection[it.section] = perSection[it.section] || { ok: 0, partialAuto: 0, contract: 0, docSkip: 0, covOnly: 0, manualOnly: 0, missing: 0, excluded: 0 };
     perSection[it.section][verdict]++;
+    if (verdict === 'partialAuto') {
+      warnings.push(`[partial-auto] ${it.id}（${it.name}）⏭ partialAuto:'${it.partialAuto}' 登记：std 锚可运行但断言不完整承重（${PARTIAL_AUTO_DESC[it.partialAuto]}），不折算 ✅`);
+    }
     if (verdict === 'docSkip') {
       warnings.push(`[doc-skip] ${it.id}（${it.name}）⏭ 文档行为拒答口径（平台限制 SKIP / 当前无法验证），不折算 ✅`);
     }
@@ -341,14 +392,21 @@ export function verify({ registry, expectedCounts, baseline, catalog, docRows, w
 
   // 5.5 基线对账（冻结基线=504 口径：全量 514 − §四 10 条流程级豁免；差额逐条归因——禁止改判据凑数）
   const s4Excluded = registry.filter((it) => it.section === '四' && it.plan?.kind === 'excluded').length;
-  const tallyNonS4 = { ok: tally.ok, contract: tally.contract, docSkip: tally.docSkip, covOnly: tally.covOnly, manualOnly: tally.manualOnly, missing: tally.missing, excluded: tally.excluded - s4Excluded };
-  for (const k of ['ok', 'contract', 'docSkip', 'covOnly', 'manualOnly', 'missing', 'excluded']) {
+  const tallyNonS4 = { ok: tally.ok, partialAuto: tally.partialAuto, contract: tally.contract, docSkip: tally.docSkip, covOnly: tally.covOnly, manualOnly: tally.manualOnly, missing: tally.missing, excluded: tally.excluded - s4Excluded };
+  for (const k of ['ok', 'partialAuto', 'contract', 'docSkip', 'covOnly', 'manualOnly', 'missing', 'excluded']) {
     if (tallyNonS4[k] !== baseline[k]) {
       errors.push(`[baseline] ${k} = ${tallyNonS4[k]}（504 口径；全量含 §四 ${tally[k]}）≠ 冻结基线 ${baseline[k]}`);
     }
   }
 
-  // 5.6 反向孤儿（文档行未被注册表引用 → 信息级）
+  // 5.6 反向孤儿（文档行未被注册表引用 → strict 档 ERROR / 白名单 warn）
+  // review tauri#262 T262R-12：原实现永远只 warnings.push——「文档行未被引用」在
+  // strict 档也不拦，PR 合并不会因新漂移被拦。现拆三态：
+  //   - 未引用 且不在白名单 → strict=ERROR（每行一条，可直接定位）/ 非 strict=warn；
+  //   - 未引用 但在白名单（scripts/sow-reverse-orphan-allow.mjs——按设计不被引用
+  //     的按钮驱动/系统交互/超 SOW 范围扩展章）→ 常显 warning（名单可见不静默）；
+  //   - 白名单条目实际已被引用或行已不存在 → stale-allowlist warning（提示清理，
+  //     防名单腐化）。运行期降级：--reverse-orphan=warn（或 --loose）。
   const referencedRows = new Set();
   for (const it of registry) {
     for (const a of it.manual || []) {
@@ -359,8 +417,29 @@ export function verify({ registry, expectedCounts, baseline, catalog, docRows, w
     }
   }
   const unreferenced = docRows.filter((r) => r.hasMarker && !referencedRows.has(r));
-  if (unreferenced.length) {
-    warnings.push(`[reverse-orphan] ${unreferenced.length} 条文档行未被注册表引用（按钮驱动/系统交互域=预期，首条: §${unreferenced[0].key} ${unreferenced[0].name}）`);
+  const allowSet = reverseOrphanAllow instanceof Set ? reverseOrphanAllow : new Set(reverseOrphanAllow);
+  const docRowKeys = new Set(docRows.map((r) => r.key + '|' + r.name));
+  const unexpected = unreferenced.filter((r) => !allowSet.has(r.key + '|' + r.name));
+  const allowlisted = unreferenced.filter((r) => allowSet.has(r.key + '|' + r.name));
+  for (const r of unexpected) {
+    const msg = `[reverse-orphan] ${r.key} ${r.name}——T 标记文档行未被注册表引用且不在白名单（新漂移：要么登记 manual 锚，要么加入 scripts/sow-reverse-orphan-allow.mjs 并注明理由）`;
+    if (reverseOrphanStrict) errors.push(msg); else warnings.push(msg);
+  }
+  if (allowlisted.length) {
+    warnings.push(`[reverse-orphan] ${allowlisted.length} 条文档行按设计不被注册表引用（白名单：按钮驱动/系统交互/超 SOW 范围扩展章，首条: §${allowlisted[0].key} ${allowlisted[0].name}）`);
+  }
+  if (unreferenced.length === 0) {
+    warnings.push(`[reverse-orphan] 0 条未引用文档行——白名单 ${allowSet.size} 条已全部被引用，请清理 sow-reverse-orphan-allow.mjs`);
+  }
+  for (const k of allowSet) {
+    if (!docRowKeys.has(k)) {
+      warnings.push(`[stale-allowlist] '${k}' 文档行已不存在——从 sow-reverse-orphan-allow.mjs 移除`);
+    } else {
+      const [key, ...rest] = k.split('|');
+      const name = rest.join('|');
+      const isReferenced = [...referencedRows].some((r) => r.key === key && r.name === name);
+      if (isReferenced) warnings.push(`[stale-allowlist] '${k}' 已被注册表引用——从 sow-reverse-orphan-allow.mjs 移除`);
+    }
   }
 
   return { errors, warnings, tally, perSection, byName, docBySec };
@@ -391,6 +470,11 @@ function p02Counts(catalog, docRows, mtdText) {
 // ─── 7. 变异红臂（--selftest：5 个变异逐一必须令 verify 报错） ─────────────────
 function mutate(registry, kind) {
   const reg = structuredClone(registry);
+  if (kind === 'pop-allow') {
+    // registry 不变异——selftest 循环里对 reverseOrphanAllow 输入做摘除；
+    // 此处仅占位返回（变异对象=白名单，不是注册表）。
+    return { desc: '摘一条 reverse-orphan 白名单（未引用行翻 unexpected→strict ERROR）', registry: reg };
+  }
   if (kind === 'drop-docrow') {
     // 优先挑「仅文档行承载」的条目（无 std/cov）——删掉 manual 后翻 ❌ missing，门必红；
     // 若注册表里不存在此类条目则退化为任一带 manual 的条目（此时依赖基线对账臂翻红）。
@@ -443,6 +527,11 @@ const SELFTEST = args.includes('--selftest');
 // 退回旧宽档（三件套/plan-gap 只 WARN）。--final 保留为兼容别名（默认即其行为）。
 const FINAL = !args.includes('--loose');
 const ALLOW_DEGRADED = args.includes('--allow-degraded');
+// reverse-orphan 档位（review tauri#262 T262R-12）：默认随 FINAL 走 strict（未引用
+// 且不在白名单=ERROR）；--reverse-orphan=warn 显式降级为 warning（本地排查用）；
+// --loose 连带降级。白名单本体=scripts/sow-reverse-orphan-allow.mjs。
+const REVERSE_ORPHAN_ARG = (args.find((a) => /^--reverse-orphan=/.test(a)) || '').slice('--reverse-orphan='.length);
+const REVERSE_ORPHAN_STRICT = FINAL && REVERSE_ORPHAN_ARG !== 'warn';
 const jsonIdx = args.indexOf('--json');
 const jsonEq = args.find((a) => /^--json=/.test(a));
 const jsonOut = jsonEq
@@ -483,10 +572,10 @@ try {
   }
   if (catalog.length === 0 || catalogErrors.length > 0) process.exit(1);
   if (ALLOW_DEGRADED) {
-    console.log('DEGRADED accepted via --allow-degraded → exit 0（仅 catalog 存在性检查；注册表/引用/基线/四档均未校验）');
+    console.log('DEGRADED accepted via --allow-degraded → exit 0（仅 catalog 存在性检查；注册表/引用/基线/判定分档（七档）均未校验）');
     process.exit(0);
   }
-  console.error('[sow-check] 降级跑非全绿口径（仅 catalog 存在性检查；注册表/引用/基线/四档均未校验）→ exit 2。确需接受降级跑请加 --allow-degraded。');
+  console.error('[sow-check] 降级跑非全绿口径（仅 catalog 存在性检查；注册表/引用/基线/判定分档（七档）均未校验）→ exit 2。确需接受降级跑请加 --allow-degraded。');
   process.exit(2);
 }
 
@@ -497,22 +586,28 @@ const wrapManualNames = extractWrapManual();
 const input = {
   registry: registryModule.sowRegistry,
   expectedCounts: registryModule.SOW_EXPECTED_COUNTS,
-  // 基线 1127（review tauri#262 item 11）：ok 拆 contract/docSkip 两支诚实档后的口径；
-  // 1109 基线在注册表里继续导出留档（历史账目，判据口径演进记录）。
-  baseline: registryModule.SOW_BASELINE_1127,
+  // 基线 1130（review tauri#262 T262R-5/R8）：再拆 partialAuto 档后的口径；
+  // 1127/1109 基线在注册表里继续导出留档（历史账目，判据口径演进记录）。
+  baseline: registryModule.SOW_BASELINE_1130,
   catalog,
   docRows,
   wrapManualNames,
-  strictThreePiece: FINAL
+  strictThreePiece: FINAL,
+  reverseOrphanAllow: new Set(SOW_REVERSE_ORPHAN_ALLOW),
+  reverseOrphanStrict: REVERSE_ORPHAN_STRICT
 };
 
 if (SELFTEST) {
-  // 变异红臂：对「registry 输入」做 5 个变异，逐一必须令 verify 产生 ≥1 error
-  const mutations = ['drop-docrow', 'corrupt-std', 'dup-id', 'null-reason', 'make-orphan'];
+  // 变异红臂：对「registry 输入」做 5 个变异，逐一必须令 verify 产生 ≥1 error；
+  // pop-allow 变异「reverse-orphan 白名单输入」——摘掉一条白名单条目令其对应
+  // 文档行翻成 unexpected → strict ERROR（review tauri#262 T262R-12 的红臂：
+  // 证明未引用漂移在 strict 档真的会拦）。
+  const mutations = ['drop-docrow', 'corrupt-std', 'dup-id', 'null-reason', 'make-orphan', 'pop-allow'];
   let pass = 0;
   for (const kind of mutations) {
     const m = mutate(input.registry, kind);
     let reg = m.registry;
+    let allowOverride;
     if (m.needManualAnchor) {
       // make-orphan：把该条目 std 改为指向 catalog 中真实存在的 manual 类别条目（孤儿锚条件）
       const anchor = catalog.find((t) => t.layer === 'std' && t.category === 'manual');
@@ -521,7 +616,12 @@ if (SELFTEST) {
         it.std = [anchor.name];
       }
     }
-    const r = verify({ ...input, registry: reg, strictThreePiece: true });
+    if (kind === 'pop-allow') {
+      // 摘掉第一条白名单条目：对应文档行从「白名单预期」变「未引用且不在白名单」
+      const first = [...input.reverseOrphanAllow][0];
+      allowOverride = new Set([...input.reverseOrphanAllow].filter((k) => k !== first));
+    }
+    const r = verify({ ...input, registry: reg, strictThreePiece: true, ...(allowOverride ? { reverseOrphanAllow: allowOverride } : {}) });
     if (r.errors.length > 0) { pass++; console.log(`  [selftest] PASS  ${m.desc} → ${r.errors.length} 条错误（首条: ${r.errors[0]}）`); }
     else console.log(`  [selftest] FAIL  ${m.desc} → 零错误（门没红！）`);
   }
@@ -538,9 +638,9 @@ console.log(`SOW 账目机检（degraded=${degraded}，final=${FINAL}）`);
 console.log('═'.repeat(72));
 for (const line of p02.info) console.log('  ' + line);
 console.log('  注册表条目: ' + input.registry.length + `（${Object.entries(input.expectedCounts).map(([k, v]) => `§${k}=${input.registry.filter((x) => x.section === k).length}/${v}`).join(' ')}）`);
-console.log(`  六档: ✅${result.tally.ok} ⏭contract ${result.tally.contract} ⏭docSkip ${result.tally.docSkip} 🟡${result.tally.covOnly} ⚠️${result.tally.manualOnly} ❌${result.tally.missing} excluded ${result.tally.excluded}`);
+console.log(`  七档: ✅${result.tally.ok} ⏭partialAuto ${result.tally.partialAuto} ⏭contract ${result.tally.contract} ⏭docSkip ${result.tally.docSkip} 🟡${result.tally.covOnly} ⚠️${result.tally.manualOnly} ❌${result.tally.missing} excluded ${result.tally.excluded}`);
 for (const [sec, t] of Object.entries(result.perSection)) {
-  console.log(`    §${sec}: ✅${t.ok} ⏭c${t.contract} ⏭d${t.docSkip} 🟡${t.covOnly} ⚠️${t.manualOnly} ❌${t.missing} excluded${t.excluded}`);
+  console.log(`    §${sec}: ✅${t.ok} ⏭p${t.partialAuto} ⏭c${t.contract} ⏭d${t.docSkip} 🟡${t.covOnly} ⚠️${t.manualOnly} ❌${t.missing} excluded${t.excluded}`);
 }
 console.log('  wrapManual 按钮字面量: ' + wrapManualNames.size + ' 处');
 if (result.warnings.length) {

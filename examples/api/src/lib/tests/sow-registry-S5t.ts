@@ -3,7 +3,7 @@ import type { SowItem } from './sow-registry';
 // SOW §五 托盘 tray-icon：48 条（48✅，1109 审计口径）
 // 证据源（1109 逐条对账结果落档于本表；原 BLOCK 转录稿已删）：
 // - std    = tests/tray.ts（31 条，整套 desktopOnlySuite 桌面形态门控）
-// - manual = doc/manual_tests.md §一 Tray（L19-29）/ §十四 Predefined Multi-Window（L325-338）
+// - manual = doc/manual_tests.md §一 Tray（整节）/ §十四 Predefined Multi-Window（整节）
 // - cov    = tests/driver-generated.ts L280 cmd.simulate_tray_click（托盘相邻仅此 1 条）
 export const sowS5t: SowItem[] = [
   // ─── 托盘创建（11）───
@@ -65,7 +65,7 @@ export const sowS5t: SowItem[] = [
     group: '托盘创建',
     name: '移除全部托盘',
     manual: ['§一|Tray Page — Remove All Trays'],
-    note: 'std 层无批量移除用例，靠文档行达标；TestRunner.svelte（Tray.svelte:216 Remove All Trays 按钮）佐证',
+    note: 'std 层无批量移除用例，靠文档行达标；TestRunner.svelte（Tray.svelte 的 Remove All Trays 按钮）佐证',
   },
   {
     id: 'S5T-008',
@@ -87,7 +87,7 @@ export const sowS5t: SowItem[] = [
       '§一|Full Test Tray — 自定义菜单项点击',
       '§一|Full Test Tray — 预定义菜单项操作验证',
     ],
-    note: 'std 构造全量菜单（普通/复选/图标/分隔符 + Copy/Cut/Paste/Undo/Redo/Minimize/Maximize/Fullscreen/CloseWindow/Hide/ShowAll/BringAllToFront/Quit 13 类预定义项），getById+移除断言；doc §一 Full Test Tray 用例族（L19-22）',
+    note: 'std 构造全量菜单（普通/复选/图标/分隔符 + Copy/Cut/Paste/Undo/Redo/Minimize/Maximize/Fullscreen/CloseWindow/Hide/ShowAll/BringAllToFront/Quit 13 类预定义项），getById+移除断言；doc §一 Full Test Tray 用例族（Full Test Tray 前四行）',
   },
   {
     id: 'S5T-010',
@@ -310,7 +310,7 @@ export const sowS5t: SowItem[] = [
     std: ['@tauri-apps/api/tray.TrayIcon.tray_event_chain'],
     cov: ['driver: cmd.simulate_tray_click'],
     manual: ['§十四|前台点击托盘图标 — 无副作用'],
-    note: 'OHOS-only：simulate_tray_click 后断言 callbackFired===true；doc TrayIconEvent 转发前端 tray event {"type":"click"...} 判据；Rust 佐证 src-tauri/src/tray.rs:19；cov 层托盘相邻仅此 1 条',
+    note: 'OHOS-only：simulate_tray_click 后断言 callbackFired===true；doc TrayIconEvent 转发前端 tray event {"type":"click"...} 判据；Rust 佐证 src-tauri/src/tray.rs simulate_tray_click；cov 层托盘相邻仅此 1 条',
   },
 
   // ─── 多窗口下的菜单与托盘操作（14，全部 manual §十四）───

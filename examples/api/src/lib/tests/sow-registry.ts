@@ -7,10 +7,12 @@
 //     转录稿 sow-blocks-2026-11.md 已删——含本机路径与多处计数失真，非可公开证据）。
 //
 // 铁律：
-//   1. 判定六档不手填——scripts\sow-check.mjs 从 std/cov/manual/contract 证据推导
-//      （✅=std 非 manual 锚 或 非拒答文档行；⏭contract=本表 contract:'reject' 登记；
-//      ⏭docSkip=文档锚全是拒答行；🟡=仅 cov；⚠️=仅 manual 锚无文档行；❌=全空；
-//      excluded 单列）。
+//   1. 判定七档不手填——scripts\sow-check.mjs 从 std/cov/manual/contract/partialAuto
+//      证据推导（✅=std 非 manual 锚 或 非拒答文档行；⏭contract=本表 contract:'reject'
+//      登记；⏭partialAuto=本表 partialAuto 登记且无已验证文档行——std 锚可运行但
+//      断言不完整承重（正向效果仅 manual/视觉可验、承重臂运行期 skip、或浅 API 面
+//      用例），auto 侧不折算 ✅；⏭docSkip=文档锚全是拒答行；🟡=仅 cov；
+//      ⚠️=仅 manual 锚无文档行；❌=全空；excluded 单列）。
 //   2. std/cov 引用=数组条目 name 逐字相等（cov 含 'driver: ' 等前缀）；
 //      manual 引用='§节号|用例名称'（节号=manual_tests.md 标题键，脱✅，不存行号）。
 //      note 里的证据引用同样用用例名（core『…』形态，review tauri#262 item 14）——
@@ -31,6 +33,17 @@ export interface SowItem {
   contract?: 'reject';   // 契约拒答登记（review tauri#262 item 11）：条目 PASS 判据=
                          // 平台显式拒绝/契约性 no-op/定义性缺席（拒绝、静默 no-op 或
                          // 定义性缺席即正确）。sow-check 分到 contract 档，不折算 ✅。
+  partialAuto?:          // auto 部分承重登记（review tauri#262 T262R-5/T262R-8）：
+    | 'positive-manual'  //   'positive-manual'——正向生效仅 manual/视觉（或 hilog）可
+                         //   验：OHOS 无效果状态 getter（vibrancy 桥 fire-and-forget，
+                         //   错误只记日志不回传），auto 只覆盖拒绝边界+存活读回；
+    | 'runtime-skip'     //   'runtime-skip'——承重臂在目标设备运行期 skip（如
+                         //   attachLogger 回环在 skip_logger 配置下无捕获）；
+    | 'shallow-api';     //   'shallow-api'——唯一 std 锚是浅 API 面用例（构造对象/
+                         //   命令不抛），不验证本条行为本身。
+                         // 登记的条目若无已验证（非拒答）文档行，sow-check 分到
+                         // partialAuto 档，不折算 ✅；有已验证文档行的条目仍按文档
+                         // 行判 ✅，但 std 锚的承重范围以 note 披露为准。
   plan?: {
     kind: 'auto' | 'manual' | 'excluded';
     batch: 'B' | 'C1a' | 'C1b' | 'C2' | 'C3' | 'C4' | 'C5' | 'S4';
@@ -120,9 +133,9 @@ export const SOW_EXPECTED_COUNTS: Record<string, number> = {
  *    toggleMaximize mirror / S1-067 子窗 setEnabled mirror / S1-017 center 几何比对
  *    （与 S1-069 链路条互补：069 验链路、017 验几何）；
  *  - manual 6（core.ts 锚点 + TR 按钮 + manual_tests.md §36.10 新增 6 行）：S1-018
- *    setZoom（webview 层 API，d.ts:347；与 S2-032 共用）/ S1-037 setSkipTaskbar /
- *    S1-040 setShadow / S1-042 setIcon（1x1 PNG；推翻 §36.9:823「窗口层无运行时
- *    API」旧备注——Window.setIcon d.ts:940 存在）/ S1-061 onScaleChanged（须单独
+ *    setZoom（webview 层 API，packages/api Webview.setZoom；与 S2-032 共用）/ S1-037 setSkipTaskbar /
+ *    S1-040 setShadow / S1-042 setIcon（1x1 PNG；推翻 §36.9『Set Title』「窗口层无运行时
+ *    API」旧备注——Window.setIcon 的 packages/api d.ts 契约存在）/ S1-061 onScaleChanged（须单独
  *    排程，系统显示设置）/ S1-088 startDragging（位移≥10 逻辑 px）。
  *  C2 后 483/18 → C3 后 496/5。
  *
@@ -137,14 +150,14 @@ export const SOW_EXPECTED_COUNTS: Record<string, number> = {
  *
  *  C5 批（Phase C §五菜单收官 1 条，2026-11-10）：auto 1（menu.ts 新 std）：
  *  S5M-052 Menu.default——id 非空 + items() 数组 + 长度≥2 + 逐项 id 非空
- *  string（Rust menu.rs:187 非 macOS 模板：Edit/Window/Help）。
+ *  string（Rust menu.rs Menu::default 非 macOS 模板：Edit/Window/Help）。
  *  C4 后 500/1 → C5 后 501/0：🟡 cov-only 清零，504 口径全量 ✅/excluded。
  *
  *  P0-3 批（孤儿标记消解，2026-11-10，C5 后追加；不改四档计数）：4 孤儿全落名分——
  *  ① shell.sidecar→S6-136 excluded（B 批已登记）；② shell.Command.spawn→
  *  S6-137 std 落名分（desktop risk-supplement 实跑臂 + mobile 沙箱形态占位）；
  *  ③ menu.about_exec→S5M-034 manual=§2.1 新行（复用既有 MenuBar Show 按钮恢复的
- *  默认菜单 Help→About→ArkTS showAlertDialog，NativeAbility.ets:703）；
+ *  默认菜单 Help→About→ArkTS showAlertDialog，NativeAbility.ets showAlertDialog）；
  *  ④ ut_pending_close_drain_confirms_removal→S3-021 std+manual=§九 新行（子窗 ✕
  *  排水级，与主窗进程级两行分立）。manual_tests.md 同批 2 新行（127 T0/123 T1/250）。
  *
@@ -206,4 +219,35 @@ export const SOW_BASELINE_1127 = {
   manualOnly: 0, // ⚠️
   missing: 0,    // ❌
   excluded: 2    // plan.kind='excluded'（不含 §四 10 条流程级豁免）
+};
+
+/**
+ * 1130 修订（review tauri#262 T262R-5/T262R-6/T262R-8）：1127 口径里两组注水被拆出
+ * ✅——用例一条未删，变的是账目不再把部分承重的证据注水进 ✅：
+ *   - partialAuto 3 条（T262R-5/T262R-8）：std 锚可运行但断言不完整承重——
+ *     · positive-manual 1 条：S1-053 设置窗口效果——OHOS 无效果状态 getter
+ *       （vibrancy 桥 fire-and-forget，错误只记日志），auto 只覆盖拒绝边界+存活
+ *       读回，正向生效=manual §十九视觉行（S1-054..056 同族登记 partialAuto 但
+ *       仍凭已验证文档行判 ✅，std 锚承重范围在 note 披露）；
+ *     · runtime-skip 1 条：S6-069 统一日志输出——attachLogger 回环臂在
+ *       skip_logger+Stdout 配置下运行期 skip，无条件可失败断言=类型+命令路由；
+ *     · shallow-api 1 条：S5M-024 预定义·粘贴——唯一 std 锚只构造菜单项不验行为
+ *       （与同族 S5M-074 的 docSkip 口径对齐，不再一条 ✅ 一条拒答）。
+ *   - contract +1 条（T262R-6）：S1-002 创建隔离存储窗口——data_directory 在
+ *     OHOS 是契约性 no-op（存储但不消费：ArkWeb 一个应用内所有 Web 组件共享按
+ *     origin 索引的同一 WebStorage），拆到 contract 档；OHOS 的真实隔离杠杆=
+ *     useHttpsScheme 跨源（另一机制、另一条证据，专条用例内读回断言 null），
+ *     不再用同一个 ✅ 覆盖两者。
+ * 复算：ok 489 = 1127 ok 493 − partialAuto 3 − contract(新增) 1；其余档位与 1127 一致。
+ * 1127/1109 基线继续导出留档（判据口径演进记录）。
+ */
+export const SOW_BASELINE_1130 = {
+  ok: 489,          // ✅（1130 诚实分档：493 − partialAuto 3 − contract +1）
+  partialAuto: 3,   // ⏭ auto 部分承重（positive-manual/runtime-skip/shallow-api）
+  contract: 7,      // ⏭ contract:'reject'（显式拒绝/契约 no-op/定义性缺席即 PASS 的登记条目；1130 +S1-002）
+  docSkip: 3,       // ⏭ 文档行拒答口径（平台限制 SKIP / 当前无法验证）
+  covOnly: 0,       // 🟡
+  manualOnly: 0,    // ⚠️
+  missing: 0,       // ❌
+  excluded: 2       // plan.kind='excluded'（不含 §四 10 条流程级豁免）
 };

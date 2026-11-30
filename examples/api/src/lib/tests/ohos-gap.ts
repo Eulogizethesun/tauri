@@ -120,11 +120,14 @@ export const ohosGapTests: TestCase[] = [
       const { version, platform } = await import('@tauri-apps/plugin-os');
       const v = version();
       assert(typeof v === 'string' && v.length > 0, `version() should return non-empty string, got "${v}"`);
-      if (v === '0.0.0') {
-        // 任务1落地后应 > 0.0.0；当前 OHOS 上 os_info 不支持，Version::Semantic(0,0,0) 占位。
-        // Record but do not fail — placeholder is the documented pre-task1 state.
-        console.log('[os.version] returned placeholder "0.0.0" — task1 should make this a real OHOS version > 0.0.0');
-        skip('os.version placeholder "0.0.0" (pre-task1); not a regression');
+      // review tauri#262 (T262R-5): task 1 (version::init) has landed, so a
+      // "0.0.0" placeholder on OHOS is now a REGRESSION of the real-version
+      // source, not a tolerated pre-task1 state — the old skip() arm would
+      // have kept a silently reverted task 1 green. Off OHOS the placeholder
+      // stays a documented legitimate state (host os_info can fail to parse)
+      // and is recorded without failing.
+      if (v === '0.0.0' && platform() !== 'ohos') {
+        console.log('[os.version] returned placeholder "0.0.0" (off-OHOS os_info could not resolve); documented pre-real-version state on this platform');
       }
       // Real version path — parse major and assert >= 0 (post-task1 landing).
       const parts = v.split('.');

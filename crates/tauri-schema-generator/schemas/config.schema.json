@@ -4049,6 +4049,7 @@
     "OpenHarmonyRequestPermissions": {
       "description": "Per-form `requestPermissions` configuration (issue\n Eulogizethesun/tauri#220, review tauri#262 item 5): each form's list\n replaces that form's scaffold baseline wholesale, mirroring the per-form\n shape of [`OpenHarmonyDeviceTypes`] (the \"deviceTypes precedent\"). Unlike\n `deviceTypes` — where both keys are required and must be non-empty — each\n key here is optional: a config can replace one form's baseline and keep\n the other's baseline.\n\n `Deserialize` is hand-written (a map visitor): the derived form cannot\n wrap per-entry errors with their config path\n (`requestPermissions.mobile[2]: ...`), and config parse errors carry no\n line/column info (json5), so that path is the only \"which entry\" locator\n a config author gets (review tauri#262 item 5). `null` never reaches this\n impl — the `Option` at the field site maps it to `None`.",
       "type": "object",
+      "minProperties": 1,
       "properties": {
         "mobile": {
           "description": "The list written into `entry_mobile`'s module.json5, replacing the\n mobile scaffold baseline (5 permissions) wholesale. `None` leaves that\n baseline untouched.",
@@ -4070,7 +4071,8 @@
             "$ref": "#/definitions/OhosRequestPermission"
           }
         }
-      }
+      },
+      "additionalProperties": false
     },
     "OhosRequestPermission": {
       "description": "One OpenHarmony `module.json5` `requestPermissions` entry (issue\n Eulogizethesun/tauri#220): either a bare permission name (system_grant) or\n the object form carrying `reason` and `usedScene` (user_grant), mirroring\n the scaffold's `ohos.permission.PRINT` entry shape.\n\n `Deserialize` is hand-written (same shape as [`CapabilityEntry`]) instead\n of the derived `untagged` form: the derived version collapses every\n failure into \"data did not match any variant of untagged enum\", and config\n parse errors carry no line/column info (json5), so the error must name the\n offending field itself to be locatable (review tauri#262 item 5).",

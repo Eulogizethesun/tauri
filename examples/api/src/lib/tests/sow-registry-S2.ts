@@ -34,7 +34,7 @@ export const sowS2: SowItem[] = [
     name: '重载页面',
     std: ['webview child reload re-runs page script (probe re-reports)'],
     cov: ['fault: webview.reload.error'],
-    note: 'fix 批③（2026-11-10，用户拍板修复 ③①②⑤④）：webview_reload 命令注册（plugin.rs mod commands，#[cfg(target_env="ohos")]，桌面命令面不变）+ JS api Webview.reload()（含 label 跨窗路由）+ core.ts 子窗 reload std 用例（探针重报判据：reload 前后样本数 +1；主窗不可 reload=runner 本体）；fault 臂由 command-not-found 盲 pass 升级为真注错路径（BridgeHost.ets:1002 注错点在 WebviewPlugin reload action 之前，主窗安全）。曾因 JS→Rust 路由缺口 excluded（C5 口径），产品修复后转 std',
+    note: 'fix 批③（2026-11-10，用户拍板修复 ③①②⑤④）：webview_reload 命令注册（plugin.rs mod commands，#[cfg(target_env="ohos")]，桌面命令面不变）+ JS api Webview.reload()（含 label 跨窗路由）+ core.ts 子窗 reload std 用例（探针重报判据：reload 前后样本数 +1；主窗不可 reload=runner 本体）；fault 臂由 command-not-found 盲 pass 升级为真注错路径（BridgeHost.ets 故障注入点 A 注错点在 WebviewPlugin reload action 之前，主窗安全）。曾因 JS→Rust 路由缺口 excluded（C5 口径），产品修复后转 std',
   },
   {
     id: 'S2-005',
@@ -65,7 +65,7 @@ export const sowS2: SowItem[] = [
     group: 'JavaScript 执行',
     name: '网页快照',
     std: ['webview.webPageSnapshot'],
-    note: '旁证 ohos-screenshot.ts:58 captureWebview',
+    note: '旁证 ohos-screenshot.ts 的 captureWebview 用例',
   },
   {
     id: 'S2-009',
@@ -181,7 +181,7 @@ export const sowS2: SowItem[] = [
     name: '验证安全上下文',
     std: ['ohos-webview.https-scheme'],
     manual: ['§二十六|HTTPS Scheme — Secure Context 验证'],
-    note: 'adapter:157 为 console.log 占位标记（category manual），MTD 文档 T0 层补齐（isSecureContext=true + crypto.subtle OK）',
+    note: 'adapter『ohos-webview.https-scheme』 为 console.log 占位标记（category manual），MTD 文档 T0 层补齐（isSecureContext=true + crypto.subtle OK）',
   },
   {
     id: 'S2-024',
@@ -216,7 +216,7 @@ export const sowS2: SowItem[] = [
     name: '创建Webview窗口',
     std: ['window.createUIAbilityWindow (webview registered + new instance IPC)'],
     cov: ['api-gap: webview.create_webview_window'],
-    note: 'OHOS 上「Webview 窗口」即带 webview 的 OS 窗口：std 臂=createUIAbilityWindow（webview_acquired 等真实断言）；专用 create_webview_window wire 仅 cov 层（gap 臂）。1127 锚修正（review tauri#262 item 12）：原引 webview.url() 同步读是 S2-005 的判据，与建窗能力层级不匹配，已摘除',
+    note: 'SOW 验收口径（1130 review T262R-9 写明）：OHOS 上「Webview 窗口」=带 webview 的 OS 窗口——验收映射到 createUIAbilityWindow（std 臂 webview_acquired 等真实断言）；上游 JS 的专用 create_webview_window wire（WebviewWindow 二段式）在 OHOS 形态下等价于同一条建窗链，仅 cov 层 api-gap:webview.create_webview_window 保留 gap 臂。1127 锚修正（review tauri#262 item 12）：原引 webview.url() 同步读是 S2-005 的判据，与建窗能力层级不匹配，已摘除',
   },
   {
     id: 'S2-028',
@@ -285,9 +285,9 @@ export const sowS2: SowItem[] = [
     section: '二',
     group: '子 Webview',
     name: '设置Webview背景',
-    std: ['window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)'],
+    std: ['webview.setBackgroundColor routes to the labeled target'],
     cov: ['driver: webview.setBackgroundColor', 'fault: webview.set-background-color.error'],
-    note: 'std 臂=Float 子窗 setBackgroundColor([255,0,0,255]) smoke（无读回 getter，判据=不拒绝；1127 锚名带出 background-color 腿，与能力对齐——review tauri#262 item 12 锚错配修正）；cov 臂补齐',
+    note: '1130 review T262R-9 锚修：std 臂换『webview.setBackgroundColor routes to the labeled target』（Webview 层 wire——三腿：真目标 liveness+bogus-label 高层拒绝（前端 label 回退判别）+raw invoke 拒绝；与 clearAllBrowsingData 同族 label 路由形状）。旧 std 臂（window-ops D11 Float 腿）调用的是 Window.setBackgroundColor=窗口容器色，非本条能力的 Webview 背景——保留为伴侣证据（容器色可单独更新，API 20+）。平台契约披露：ArkWeb Web 组件仅在创建时消费 backgroundColor，运行期经此 API 更新对 WebView 本体是 no-op（packages/api webview.d.ts 已载；wry 仍经 PendingOp 派发）——运行期可断言的是路由+接受，视觉生效=创建期行为（manual §36）；cov 臂 driver:webview.setBackgroundColor + fault 错误分支补齐',
   },
   {
     id: 'S2-034',
@@ -445,7 +445,7 @@ export const sowS2: SowItem[] = [
     name: '验证Web打印',
     std: ['ohos-adapter.webview.print'],
     manual: ['§二十七|WebView 打印 — 系统打印对话框'],
-    note: 'adapter:103 为 console.log 占位标记（category manual），MTD 文档 T0 层补齐（succeed/cancel 双终态实证）',
+    note: 'adapter『ohos-adapter.webview.print』 为 console.log 占位标记（category manual），MTD 文档 T0 层补齐（succeed/cancel 双终态实证）',
   },
 
   // ── 九、User-Agent（3）（MTD §八） ──
@@ -499,7 +499,7 @@ export const sowS2: SowItem[] = [
     name: '监听拖放事件',
     manual: ['§二十六|Overlay 拖拽接收 — 文件拖入 webview'],
     cov: ['driver: webview.listen.onDragDropEvent'],
-    note: 'MTD 判据 = hilog [DRAG-TEST] Enter→Over→Drop 事件链（cmd.rs:1922-1942）',
+    note: 'MTD 判据 = hilog [DRAG-TEST] Enter→Over→Drop 事件链（cmd.rs create_ohos_test_webview 的 [DRAG-TEST] 事件链）',
   },
   {
     id: 'S2-058',
@@ -508,7 +508,7 @@ export const sowS2: SowItem[] = [
     name: '接收拖拽文件',
     std: ['ohos-adapter.webview.drag-drop', 'ohos-adapter.webview.drag-drop-overlay'],
     manual: ['§二十六|Overlay 拖拽接收 — 文件拖入 webview'],
-    note: 'adapter:128/143 为 console.log 占位标记（category manual），MTD 文档 T0 层补齐（Drop paths 含文件 URI）',
+    note: 'adapter『ohos-adapter.webview.drag-drop』/『ohos-adapter.webview.drag-drop-overlay』 为 console.log 占位标记（category manual），MTD 文档 T0 层补齐（Drop paths 含文件 URI）',
   },
   {
     id: 'S2-059',

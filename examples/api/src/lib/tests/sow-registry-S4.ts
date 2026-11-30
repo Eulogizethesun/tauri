@@ -26,7 +26,7 @@ export const sowS4: SowItem[] = [
     group: '构建流水线',
     name: '开发模式构建',
     plan: { kind: 'excluded', batch: 'S4', reason: 'SOW L82 工具链豁免：流程级验收' },
-    note: '--app 代码通路在（build.rs:73-78/274-292）；无专项验证轮=披露项（1109 审计口径）'
+    note: '--app 代码通路在（tauri-cli mobile/open_harmony/build.rs 的 --app 旗标与 run_app 打包臂）；无专项验证轮=披露项（1109 审计口径）'
   },
   {
     id: 'S4-004',
@@ -34,7 +34,7 @@ export const sowS4: SowItem[] = [
     group: '构建流水线',
     name: '发布模式构建',
     plan: { kind: 'excluded', batch: 'S4', reason: 'SOW L82 工具链豁免：流程级验收' },
-    note: '--release 代码通路在（cargo-mobile2 target.rs:194-195）；无专项验证轮=披露项'
+    note: '--release 代码通路在（cargo-mobile2 open_harmony/target.rs 的 --release 注入臂）；无专项验证轮=披露项'
   },
   {
     id: 'S4-005',

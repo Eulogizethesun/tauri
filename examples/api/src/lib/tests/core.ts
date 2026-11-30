@@ -2,7 +2,7 @@ import { skip, skipOnMobile, skipUnlessOhos, isOhos, ohosSdkApiVersion, type Tes
 import { invoke, Channel, Resource } from '@tauri-apps/api/core';
 import { emit, listen, once, emitTo } from '@tauri-apps/api/event';
 import { getVersion, getName, getTauriVersion, getIdentifier, getBundleType, defaultWindowIcon, supportsMultipleWindows, setDockVisibility, hide as appHide, show as appShow } from '@tauri-apps/api/app';
-import { getCurrentWindow, currentMonitor, cursorPosition, availableMonitors, getAllWindows, primaryMonitor, Effect, PhysicalPosition, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
+import { getCurrentWindow, currentMonitor, cursorPosition, availableMonitors, getAllWindows, primaryMonitor, Effect, PhysicalPosition, LogicalPosition, LogicalSize, PhysicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWebview, Webview } from '@tauri-apps/api/webview';
 import { appCacheDir, basename, dirname, extname, isAbsolute, normalize, resolve, appConfigDir, appLocalDataDir, appLogDir, audioDir, configDir, dataDir, documentDir, downloadDir, pictureDir, tempDir, runtimeDir } from '@tauri-apps/api/path';
@@ -2020,7 +2020,11 @@ export const coreTests: TestCase[] = [
   {
     name: 'window-state save_window_state + restore_state round-trip (all flags)',
     category: 'auto',
-    timeout: 15000,
+    // 60s mirrors the plugins.ts restoreStateCurrent round-trip: three 8s
+    // waitSize polls (shrink / grow-away / restore) plus the finally-block
+    // restore poll — a 15s budget cut the cleanup off mid-restore on a
+    // failing round (review tauri#262 T262R-7 enlarged the body).
+    timeout: 60000,
     async fn() {
       // Auto (promoted from manual 2026-08-26): full-flags round-trip is the
       // p3-restore-state-lock-hygiene regression guard — POSITION flag drives
@@ -2031,29 +2035,77 @@ export const coreTests: TestCase[] = [
       // spot. Verified on device: no appfreeze, position restored.
       // Read-back assertion added per review tauri#262 item 12: the old body
       // ended with "No assertion" — a deadlock was only caught by the outer
-      // timeout and a no-op restore passed silently. Now the pre-save size
-      // must still read back after restore (within a poll window, restore
-      // applies asynchronously on OHOS).
+      // timeout and a no-op restore passed silently.
+      // review tauri#262 (T262R-7): round 2's read-back still compared
+      // restore against the SAME geometry it had saved — make
+      // restore_state a no-op and the assertion passed anyway. A real
+      // round-trip must move the window AWAY between save and restore,
+      // mirroring the plugins.ts restoreStateCurrent round-trip: shrink to
+      // the to-be-saved 1000x700, SAVE, grow away to 1100x770, RESTORE,
+      // poll back to 1000x700. Physical targets + min-constraint clearing
+      // for the same density-floor reason as plugins.ts (the demo window's
+      // min_inner_size(600,400) is a 1140x760 physical floor at density
+      // 1.9 — un-cleared it silently clamps the shrink target).
       const win = getCurrentWindow();
-      const before = await win.innerSize();
-      // Save current state
-      await invoke('plugin:window-state|save_window_state', { label: win.label });
-      // Restore with all flags (63 = SIZE|POSITION|MAXIMIZED|VISIBLE|DECORATIONS|FULLSCREEN)
-      await invoke('plugin:window-state|restore_state', { label: win.label, flags: 63 });
-      const deadline = Date.now() + 5000;
-      let after = await win.innerSize();
-      while (
-        Date.now() < deadline &&
-        !(Math.abs(after.width - before.width) <= 2 && Math.abs(after.height - before.height) <= 2)
-      ) {
-        await new Promise((r) => setTimeout(r, 100));
-        after = await win.innerSize();
+      let originalSize: PhysicalSize | null = null;
+      try { originalSize = await win.innerSize(); } catch { /* ignore */ }
+      const waitSize = async (w: number, h: number, what: string) => {
+        const deadline = Date.now() + 8000;
+        let cur = await win.innerSize();
+        while (Date.now() < deadline && !(Math.abs(cur.width - w) <= 2 && Math.abs(cur.height - h) <= 2)) {
+          await new Promise((r) => setTimeout(r, 100));
+          cur = await win.innerSize();
+        }
+        assert(
+          Math.abs(cur.width - w) <= 2 && Math.abs(cur.height - h) <= 2,
+          `${what}: expected innerSize ~${w}x${h}, got ${cur.width}x${cur.height} within 8000ms`
+        );
+      };
+      // set-limits is a fire-and-forget bridge call — wait for the removal
+      // to land before resizing (the system gives no ordering guarantee).
+      try { await win.setMinSize(null); } catch { /* desktop platforms without OHOS set-limits still resize */ }
+      await new Promise((r) => setTimeout(r, 600));
+      try {
+        await win.setSize(new PhysicalSize(1000, 700));
+        await waitSize(1000, 700, 'shrink to the to-be-saved 1000x700');
+        // Let the Resized event land in the plugin's in-memory cache before
+        // saving, so the file records 1000x700 and not the pre-shrink size.
+        await new Promise((r) => setTimeout(r, 300));
+        // Save at 1000x700 (raw invoke — the all-flags cmd.rs path)
+        await invoke('plugin:window-state|save_window_state', { label: win.label });
+        // Grow away — this is what makes the round-trip real: a no-op
+        // restore_state leaves the window here and the poll below fails.
+        await win.setSize(new PhysicalSize(1100, 770));
+        await waitSize(1100, 770, 'grow away to 1100x770');
+        // Restore with all flags (63 = SIZE|POSITION|MAXIMIZED|VISIBLE|DECORATIONS|FULLSCREEN)
+        await invoke('plugin:window-state|restore_state', { label: win.label, flags: 63 });
+        await waitSize(1000, 700, 'restore_state(63) after growing away');
+      } finally {
+        // Suite contract: the main window ends this test at its INITIAL
+        // size, even when an assertion above threw (mirrors the plugins.ts
+        // exit contract: poll the restore landed, then all-flags save so
+        // the NEXT launch also restores this geometry, then re-arm the
+        // 600x400 logical min constraint).
+        if (originalSize && originalSize.width > 0 && originalSize.height > 0) {
+          let restored = false;
+          try {
+            await win.setSize(originalSize);
+            const deadline = Date.now() + 8000;
+            while (Date.now() < deadline) {
+              const cur = await win.innerSize();
+              if (Math.abs(cur.width - originalSize.width) <= 2 && Math.abs(cur.height - originalSize.height) <= 2) {
+                restored = true;
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 100));
+            }
+          } catch { /* best-effort */ }
+          if (restored) {
+            try { await invoke('plugin:window-state|save_window_state', { label: win.label }); } catch { /* best-effort */ }
+          }
+        }
+        try { await win.setMinSize(new LogicalSize(600, 400)); } catch { /* best-effort */ }
       }
-      assert(
-        Math.abs(after.width - before.width) <= 2 && Math.abs(after.height - before.height) <= 2,
-        `restore_state(63) should re-apply the saved size ${before.width}x${before.height}, got ${after.width}x${after.height}`
-      );
-      assert(after.width > 0 && after.height > 0, `innerSize should stay positive after restore, got ${after.width}x${after.height}`);
     },
   },
 
@@ -2063,6 +2115,11 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     async fn() {
       await skipOnMobile('the phone ArkWeb native layer returns a null URL for window.open (nweb_handler_delegate native return nullptr), so the event URL is null on mobile — known platform gap');
+      // set_deny_new_window / get_last_new_window_url are
+      // #[cfg(target_env = "ohos")] commands — off OHOS they are not
+      // registered and the invokes would reject (review tauri#262
+      // T262R-11: the whole on_new_window family is OHOS interception).
+      await skipUnlessOhos('the on_new_window interception commands are OHOS-only (not registered off OHOS)');
       // Set handler to Deny mode
       await invoke('set_deny_new_window', { deny: true });
       // Attempt to open a new window
@@ -2084,6 +2141,9 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     async fn() {
       await skipOnMobile('the phone ArkWeb native layer returns a null URL for window.open (nweb_handler_delegate native return nullptr), so the event URL is null on mobile — known platform gap');
+      // OHOS-only interception commands (see the Deny case above) — off
+      // OHOS Run All must stay green (review tauri#262 T262R-11).
+      await skipUnlessOhos('the on_new_window interception commands are OHOS-only (not registered off OHOS)');
       // The `new-window-requested` event is emitted unconditionally in the
       // OHOS handler (lib.rs) BEFORE the Allow/Create/Deny decision, so it fires
       // regardless of mode. We use Create mode (create=true) here rather than
@@ -2149,6 +2209,13 @@ export const coreTests: TestCase[] = [
     name: 'webview.createPdf (default A4)',
     category: 'auto',
     async fn() {
+      // review tauri#262 (T262R-11): test_create_pdf is #[cfg(ohos)]-only in
+      // cmd.rs — off OHOS there is no command and the raw invoke rejects, so
+      // the whole case (both the low-API tier and the event round-trip tier)
+      // is an OHOS contract. Without this gate the fallback-through below
+      // ran the unguarded `invoke('test_create_pdf')` on Windows/Linux/macOS
+      // Run All and went red there.
+      await skipUnlessOhos('test_create_pdf is an OHOS-only command (not registered off OHOS)');
       // C5 (round 2): the runtime gate rejects below API 14 with the unified
       // version error — cmd.rs propagates it (`window.create_pdf(...)?`), so
       // the invoke rejects. Previously this tier was a silent skip and the
@@ -2260,6 +2327,71 @@ export const coreTests: TestCase[] = [
       assert(
         rejected,
         `clearAllBrowsingData on unknown label "${bogus}" must reject (label not consulted — caller-fallback regression?)`
+      );
+    },
+  },
+
+  // review tauri#262 (T262R-9): S2-033 设置Webview背景 — the previous std
+  // anchor was the window-ops D11 Float leg, which drives
+  // Window.setBackgroundColor (the window CONTAINER color), not the
+  // Webview's own setBackgroundColor. This case pins the webview-level
+  // wire with the same three-leg shape as the clearAllBrowsingData case
+  // above (the label-routing defect family this PR fixed — plugin.rs
+  // get_webview: label → manager lookup, WebviewNotFound on miss):
+  // - liveness leg: the high-level method resolves on a real webview;
+  // - frontend-revert leg: a Webview OBJECT carrying a bogus label must
+  //   REJECT — if the api package reverted to dropping `label` the backend
+  //   would fall back to the CALLING webview and resolve;
+  // - backend leg: the raw invoke with an explicit bogus label must reject
+  //   (the command consults `label`).
+  // OHOS contract disclosure: the ArkWeb Web component only respects
+  // backgroundColor at creation time — a runtime update through this API
+  // is a no-op for the WebView itself (documented in packages/api
+  // webview.d.ts; wry still dispatches the op through PendingOp). The
+  // assertable runtime contract is therefore routing + acceptance; the
+  // separately-updatable window container color is the
+  // Window.setBackgroundColor leg (kept in window-ops as companion
+  // evidence — no getter for either, visual evidence is manual §36).
+  {
+    name: 'webview.setBackgroundColor routes to the labeled target',
+    category: 'auto',
+    async fn() {
+      await skipOnMobile('the create_borderless_window command is cfg(desktop)-only in cmd.rs');
+      const label = 'test-wvbg-' + Date.now();
+      await invoke('create_borderless_window', { windowId: label });
+      await new Promise((r) => setTimeout(r, 500));
+      const w = await Webview.getByLabel(label);
+      assert(w !== null, `Float webview "${label}" should exist`);
+
+      // Liveness leg: the high-level method on a real target resolves.
+      await w!.setBackgroundColor([255, 0, 0, 255]);
+
+      // Frontend-revert leg: bogus-label carrier object must REJECT — a
+      // dropped label would fall back to the caller and resolve instead.
+      const bogus = `no-such-webview-${Date.now()}`;
+      const carrier = new Webview(getCurrentWindow(), bogus, { skip: true } as never);
+      let rejectedHigh = false;
+      try {
+        await carrier.setBackgroundColor([0, 255, 0, 255]);
+      } catch {
+        rejectedHigh = true;
+      }
+      assert(
+        rejectedHigh,
+        `high-level setBackgroundColor must route by its label "${bogus}" (frontend label fix reverted? a dropped label falls back to the caller and resolves)`
+      );
+
+      // Backend leg: the raw invoke with the same bogus label must also reject
+      // (the command consults `label`).
+      let rejected = false;
+      try {
+        await invoke('plugin:webview|set_webview_background_color', { label: bogus, value: [0, 255, 0, 255] });
+      } catch {
+        rejected = true;
+      }
+      assert(
+        rejected,
+        `set_webview_background_color on unknown label "${bogus}" must reject (label not consulted — caller-fallback regression?)`
       );
     },
   },
@@ -3403,6 +3535,10 @@ export const coreTests: TestCase[] = [
     name: 'PathResolver app_data_dir valid (OHOS)',
     category: 'auto',
     async fn() {
+      // desktop_features_test is #[cfg(target_env = "ohos")] in cmd.rs —
+      // off OHOS it is not registered and the invoke would reject (review
+      // tauri#262 T262R-11).
+      await skipUnlessOhos('desktop_features_test is an OHOS-only command (not registered off OHOS)');
       const report = await invoke<Record<string, unknown>>('desktop_features_test');
       const dir = report.app_data_dir as string;
       assert(dir && dir.length > 0, `app_data_dir should be non-empty, got: ${dir}`);
@@ -3422,6 +3558,9 @@ export const coreTests: TestCase[] = [
     name: 'set_ignore_cursor_events is no-op (OHOS platform limit)',
     category: 'auto',
     async fn() {
+      // OHOS-only command (see the PathResolver case above) — off OHOS Run
+      // All must stay green (review tauri#262 T262R-11).
+      await skipUnlessOhos('desktop_features_test is an OHOS-only command (not registered off OHOS)');
       const report = await invoke<Record<string, unknown>>('desktop_features_test');
       const result = report.click_through_result as string;
       // On OHOS desktop, send_user_message returns Ok (message sent), but tao discards the
@@ -3477,9 +3616,18 @@ export const coreTests: TestCase[] = [
       await win.setEffects({ effects: [Effect.Blur], radius: 25 });
       await win.setEffects({ effects: [Effect.Acrylic], radius: 25, color: [0, 0, 0, 128] });
       await win.clearEffects();
-      // Positive arm: the window object is still live and answering reads
-      // after the full effect cycle (replaces the old assert(true), which
-      // could never fail).
+      // Positive arm (review tauri#262 T262R-8 — scope disclosure): the
+      // window object is still live and answering reads after the full
+      // effect cycle. This is a LIVENESS arm, NOT an effect-application
+      // arm: OHOS has no window-effect state getter — the tauri vibrancy
+      // bridge is fire-and-forget (window-vibrancy/ohos.rs spawns the
+      // bridge call and only logs failures; set_window_effects always
+      // returns Ok), so the applied-state cannot be asserted from here.
+      // The positive "effect is actually visible" evidence lives in the
+      // manual §19 visual cases below + the hilog "[vibrancy] applied
+      // effect" line; the registry records this as partialAuto
+      // ('positive-manual') and does not count this test as proof of
+      // application.
       const size = await win.innerSize();
       assert(size.width > 0 && size.height > 0, `window should still resolve innerSize after the effect cycle, got ${size.width}x${size.height}`);
       // Intentionally NOT closing — leave for manual Close All cleanup.

@@ -372,8 +372,11 @@ pub trait RuntimeHandle<T: UserEvent>: Debug + Clone + Send + Sync + Sized + 'st
   /// `true` applied, `false` failed (the theme override has already been
   /// rolled back to follow the system theme by the time the receipt fires).
   /// A dispatch failure or a closing event loop can drop the receipt without
-  /// firing it, in which case the awaiting command side falls back to its
-  /// timeout arm.
+  /// firing it — the dropped closure also drops the command side's oneshot
+  /// sender, so its awaiting receiver resolves immediately (the
+  /// dropped-channel arm, legacy fire-and-forget semantics). Only a receipt
+  /// that stays ALIVE without ever delivering a verdict keeps the awaiting
+  /// command side waiting until its timeout arm.
   ///
   /// The default implementation forwards to [`RuntimeHandle::set_theme`] and
   /// fires the receipt with `true` right away. `true` there only means the

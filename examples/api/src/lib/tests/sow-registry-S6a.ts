@@ -14,7 +14,7 @@ export const sowS6a: SowItem[] = [
     name: '写入剪贴板文本',
     std: ['@tauri-apps/plugin-clipboard-manager.writeText+readText'],
     cov: ['driver: clipboard.writeText', 'fault: clipboard.write-text.error'],
-    note: 'plugins.ts:325（OHOS 无 READ_PASTEBOARD 授权时空读诚实 skip，有授权时往返断言成立）；fault-injection:169 注入 1300004 错误分支',
+    note: 'plugins『@tauri-apps/plugin-clipboard-manager.writeText+readText』（OHOS 无 READ_PASTEBOARD 授权时空读诚实 skip，有授权时往返断言成立）；fault『clipboard.write-text.error』 注入 1300004 错误分支',
   },
   {
     id: 'S6-002',
@@ -23,7 +23,7 @@ export const sowS6a: SowItem[] = [
     name: '读取剪贴板文本',
     std: ['@tauri-apps/plugin-clipboard-manager.writeText+readText'],
     cov: ['driver: clipboard.readText', 'fault: clipboard.read-text.timeout'],
-    note: '读路径受 READ_PASTEBOARD 权限门控（平台限制 #1，空串=skip 非断言失败）；fault-injection:172 注入超时分支',
+    note: '读路径受 READ_PASTEBOARD 权限门控（平台限制 #1，空串=skip 非断言失败）；fault『clipboard.read-text.timeout』 注入超时分支',
   },
   {
     id: 'S6-003',
@@ -32,7 +32,7 @@ export const sowS6a: SowItem[] = [
     name: '写入HTML剪贴板',
     std: ['@tauri-apps/plugin-clipboard-manager.writeHtml'],
     cov: ['driver: clipboard.writeHtml'],
-    note: 'ohos-gap.ts:324（std 层，任务1落地后不再 not-implemented，pre-task1 缺命令诚实 skip）；driver:325 走 invoke write_html',
+    note: 'ohos-gap『@tauri-apps/plugin-clipboard-manager.writeHtml』（std 层，任务1落地后不再 not-implemented，pre-task1 缺命令诚实 skip）；drv『clipboard.writeHtml』 走 invoke write_html',
   },
   {
     id: 'S6-004',
@@ -41,7 +41,7 @@ export const sowS6a: SowItem[] = [
     name: '清空剪贴板',
     std: ['@tauri-apps/plugin-clipboard-manager.clear'],
     cov: ['driver: clipboard.clear'],
-    note: 'ohos-gap.ts:337（std 层）；driver:328',
+    note: 'ohos-gap『@tauri-apps/plugin-clipboard-manager.clear』（std 层）；drv『clipboard.clear』',
   },
   {
     id: 'S6-005',
@@ -49,7 +49,7 @@ export const sowS6a: SowItem[] = [
     group: '剪贴板',
     name: '剪贴板文本往返',
     std: ['@tauri-apps/plugin-clipboard-manager.writeText+readText'],
-    note: 'plugins.ts:325 同一条目内的 writeText→readText 相等断言（桌面强断言；OHOS 授权态成立）',
+    note: 'plugins『@tauri-apps/plugin-clipboard-manager.writeText+readText』 同一条目内的 writeText→readText 相等断言（桌面强断言；OHOS 授权态成立）',
   },
   {
     id: 'S6-006',
@@ -57,7 +57,7 @@ export const sowS6a: SowItem[] = [
     group: '剪贴板',
     name: '剪贴板HTML往返',
     std: ['@tauri-apps/plugin-clipboard-manager.writeHtml+readText round-trip'],
-    note: 'ohos-gap.ts:354（writeHtml(html, altText) 后 readText 断言返回 altText——OHOS 无 readHtml，以 altText 为读回判据）',
+    note: 'ohos-gap『@tauri-apps/plugin-clipboard-manager.writeHtml+readText round-trip』（writeHtml(html, altText) 后 readText 断言返回 altText——OHOS 无 readHtml，以 altText 为读回判据）',
   },
   {
     id: 'S6-007',
@@ -82,7 +82,7 @@ export const sowS6a: SowItem[] = [
       '§3.1|writeImage(number[]) — 数字数组',
       '§3.1|writeImage(ArrayBuffer) — ArrayBuffer',
     ],
-    note: '七形态分别覆盖 visit_map→Rgba / visit_str→DataUri / duck-type rid→Resource / visit_seq→Bytes ×3 / visit_str→Path；plugins.ts:568/578/383/350/590/367/614，manual §三 :102-108（4×T0+3×T1）',
+    note: '七形态分别覆盖 visit_map→Rgba / visit_str→DataUri / duck-type rid→Resource / visit_seq→Bytes ×3 / visit_str→Path；plugins writeImage 七形态用例（rgba-object/data-uri/Image/plain/number[]/ArrayBuffer/path），manual §3.1 writeImage 七行（4×T0+3×T1）',
   },
   {
     id: 'S6-008',
@@ -94,7 +94,7 @@ export const sowS6a: SowItem[] = [
       '@tauri-apps/plugin-clipboard-manager.writeImage(4x4 alpha)+readImage x2 [V5 #113]',
     ],
     cov: ['driver: clipboard.readImage.empty', 'bad-input: bad.clipboard.read_image.unsupported'],
-    note: 'plugins.ts:397（rgba 非空断言）+:451（V5 #113 双读 alpha 逐字节诊断，10s 超时）；driver:334 空剪贴板读 + bad:1100 错误分支',
+    note: 'plugins『@tauri-apps/plugin-clipboard-manager.writeImage(4x4)+readImage』（rgba 非空断言）+ plugins『@tauri-apps/plugin-clipboard-manager.writeImage(4x4 alpha)+readImage x2 [V5 #113]』（双读 alpha 逐字节诊断，10s 超时）；drv『clipboard.readImage.empty』 空剪贴板读 + bad『bad.clipboard.read_image.unsupported』 错误分支',
   },
   {
     id: 'S6-009',
@@ -104,7 +104,7 @@ export const sowS6a: SowItem[] = [
     std: ['@tauri-apps/plugin-clipboard-manager.writeImage(64x64)+readImage'],
     cov: ['side-replay: side.clipboard.writeImage.tiny'],
     plan: { kind: 'auto', batch: 'B' },
-    note: 'B 批已补（plugins.ts）：64×64 渐变 RGBA 往返（16KiB 过 TSFN），断 size 精确往返+四角/中心 5 采样逐字节（alpha=0 处 rgb 不判，左上角 alpha=0 设计性触发该规则）；READ_PASTEBOARD 拒绝时 honest skip（与 4×4 系同降级契约）；side:1008 tiny 图错误分支保留',
+    note: 'B 批已补（plugins.ts）：64×64 渐变 RGBA 往返（16KiB 过 TSFN），断 size 精确往返+四角/中心 5 采样逐字节（alpha=0 处 rgb 不判，左上角 alpha=0 设计性触发该规则）；READ_PASTEBOARD 拒绝时 honest skip（与 4×4 系同降级契约）；side『side.clipboard.writeImage.tiny』 tiny 图错误分支保留',
   },
 
   // ── 对话框（9 条：8✅/1🟡）──
@@ -116,7 +116,7 @@ export const sowS6a: SowItem[] = [
     std: ['@tauri-apps/plugin-dialog.message (info)'],
     cov: ['side-replay: side.dialog.message.last'],
     manual: ['§四|Dialog.message (info) — 信息对话框'],
-    note: '泛化=特化联合：message() 无 options 时 kind 默认 info（guest-js/index.ts:246），泛化形态由信息特化（S6-016 证据）承载；TestRunner 三 kind 按钮（TestRunner.svelte:4035-4037）对应三特化条目（S6-016..018）',
+    note: '泛化=特化联合：message() 无 options 时 kind 默认 info（dialog 插件 MessageDialogOptions.kind 契约：缺省 info），泛化形态由信息特化（S6-016 证据）承载；TestRunner 三 kind 按钮（TR manualDialogMessageInfo/Warning/Error 三按钮）对应三特化条目（S6-016..018）',
   },
   {
     id: 'S6-011',
@@ -125,7 +125,7 @@ export const sowS6a: SowItem[] = [
     name: '选择单文件',
     std: ['@tauri-apps/plugin-dialog.open (single)'],
     manual: ['§四|Dialog.open (single) — 单文件选择'],
-    note: 'plugins.ts:726 manual 占位（fn 不被执行，真验证=TestRunner 按钮 manualDialogOpen:2225/4026）+ manual §四 :116 T0',
+    note: 'plugins『@tauri-apps/plugin-dialog.open (single)』 manual 占位（fn 不被执行，真验证=TestRunner 按钮 manualDialogOpen）+ manual §四『Dialog.open (single)』 T0',
   },
   {
     id: 'S6-012',
@@ -134,7 +134,7 @@ export const sowS6a: SowItem[] = [
     name: '选择多文件',
     std: ['@tauri-apps/plugin-dialog.open (multiple)'],
     manual: ['§四|Dialog.open (multiple) — 多文件选择'],
-    note: 'plugins.ts:731 + manual §四 :117 T0（数组长度 ≥2 判据）',
+    note: 'plugins『@tauri-apps/plugin-dialog.open (multiple)』 + manual §四『Dialog.open (multiple)』 T0（数组长度 ≥2 判据）',
   },
   {
     id: 'S6-013',
@@ -143,7 +143,7 @@ export const sowS6a: SowItem[] = [
     name: '选择文件夹',
     std: ['@tauri-apps/plugin-dialog.open (directory, OHOS)'],
     manual: ['§四|Dialog.open (directory) — 目录选择（OHOS）'],
-    note: 'plugins.ts:743（issue #99：2in1 MIXED / Phone API 26+ FOLDER）；manual §四 :118 T0，所选路径自动加入 fs scope（allow_directory）',
+    note: 'plugins『@tauri-apps/plugin-dialog.open (directory, OHOS)』（issue #99：2in1 MIXED / Phone API 26+ FOLDER）；manual §四『Dialog.open (directory, OHOS)』 T0，所选路径自动加入 fs scope（allow_directory）',
   },
   {
     id: 'S6-014',
@@ -152,7 +152,7 @@ export const sowS6a: SowItem[] = [
     name: '保存文件对话框',
     std: ['@tauri-apps/plugin-dialog.save'],
     manual: ['§四|Dialog.save — 保存文件对话框'],
-    note: 'plugins.ts:750 + manual §四 :119 T0（defaultPath test.txt）',
+    note: 'plugins『@tauri-apps/plugin-dialog.save』 + manual §四『Dialog.save』 T0（defaultPath test.txt）',
   },
   {
     id: 'S6-015',
@@ -161,7 +161,7 @@ export const sowS6a: SowItem[] = [
     name: '确认对话框',
     std: ['@tauri-apps/plugin-dialog.confirm'],
     manual: ['§四|Dialog.confirm — Ok/Cancel 确认'],
-    note: 'plugins.ts:755 + manual §四 :120 T0（OK→true / Cancel→false）',
+    note: 'plugins『@tauri-apps/plugin-dialog.confirm』 + manual §四『Dialog.confirm』 T0（OK→true / Cancel→false）',
   },
   {
     id: 'S6-016',
@@ -170,7 +170,7 @@ export const sowS6a: SowItem[] = [
     name: '信息消息框',
     std: ['@tauri-apps/plugin-dialog.message (info)'],
     manual: ['§四|Dialog.message (info) — 信息对话框'],
-    note: 'plugins.ts:760 + manual §四 :121 T0',
+    note: 'plugins『@tauri-apps/plugin-dialog.message (info)』 + manual §四『message (info)』 T0',
   },
   {
     id: 'S6-017',
@@ -179,7 +179,7 @@ export const sowS6a: SowItem[] = [
     name: '警告消息框',
     std: ['@tauri-apps/plugin-dialog.message (warning)'],
     manual: ['§四|Dialog.message (warning) — 警告对话框'],
-    note: 'plugins.ts:765 + manual §四 :122 T0',
+    note: 'plugins『@tauri-apps/plugin-dialog.message (warning)』 + manual §四『message (warning)』 T0',
   },
   {
     id: 'S6-018',
@@ -188,7 +188,7 @@ export const sowS6a: SowItem[] = [
     name: '错误消息框',
     std: ['@tauri-apps/plugin-dialog.message (error)'],
     manual: ['§四|Dialog.message (error) — 错误对话框'],
-    note: 'plugins.ts:770 + manual §四 :123 T0',
+    note: 'plugins『@tauri-apps/plugin-dialog.message (error)』 + manual §四『message (error)』 T0',
   },
 
   // ── 通知（19 条：19✅）──
@@ -199,7 +199,7 @@ export const sowS6a: SowItem[] = [
     name: '查询通知权限',
     std: ['@tauri-apps/plugin-notification.isPermissionGranted'],
     cov: ['driver: notification.isPermissionGranted'],
-    note: 'plugins.ts:784（boolean 类型断言）+ driver:355',
+    note: 'plugins『@tauri-apps/plugin-notification.isPermissionGranted』（boolean 类型断言）+ drv『notification.isPermissionGranted』',
   },
   {
     id: 'S6-020',
@@ -208,7 +208,7 @@ export const sowS6a: SowItem[] = [
     name: '请求通知权限',
     manual: ['§十二|Request Permission — 系统弹窗确认'],
     cov: ['api-gap: notification.request_permission'],
-    note: 'manual §十二 :290 T1（需卸载重装，权限弹窗仅首次）；api-gap:200 带 3s 超时兜底（弹窗可能永不结算）',
+    note: 'manual §十二『Request Permission』 T1（需卸载重装，权限弹窗仅首次）；gap『notification.request_permission』 带 3s 超时兜底（弹窗可能永不结算）',
   },
   {
     id: 'S6-021',
@@ -217,7 +217,7 @@ export const sowS6a: SowItem[] = [
     name: '发送通知',
     manual: ['§十二|Send Notification — 通知中心视觉确认'],
     cov: ['side-replay: side.notification.notify', 'api-gap: notification.notify'],
-    note: 'manual §十二 :288 T0（通知中心人眼判据，TestRunner "Send Notification" 按钮 :2785）；std 无独立 sendNotification 条目（plugins.ts 仅 schedule 变体 :869），视觉面由 manual 行承担',
+    note: 'manual §十二『Send Notification』 T0（通知中心人眼判据，TestRunner "Send Notification" 按钮）；std 无独立 sendNotification 条目（plugins 仅『@tauri-apps/plugin-notification.notify(schedule at)』变体），视觉面由 manual 行承担',
   },
   {
     id: 'S6-022',
@@ -225,7 +225,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '定时/后台通知',
     std: ['@tauri-apps/plugin-notification.notify(schedule at)'],
-    note: 'plugins.ts:869（schedule.at → reminderAgentManager 路由 #114；pending() 含该 id 断言；1700001/1700002 无权益设备诚实 skip，60s 超时）',
+    note: 'plugins『@tauri-apps/plugin-notification.notify(schedule at)』（schedule.at → reminderAgentManager 路由 #114；pending() 含该 id 断言；1700001/1700002 无权益设备诚实 skip，60s 超时）',
   },
   {
     id: 'S6-023',
@@ -233,7 +233,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '发送渠道通知',
     manual: ['§十二|Send With Channel — 渠道通知视觉确认'],
-    note: 'manual §十二 :289 T1（TestRunner 按钮自动建 manual-test-ch 渠道并 sendNotification(channelId)，:2804）；§十二头注声称 sendWithChannel 在 plugins.ts 7 自动测试之列——文档滞后，现树 plugins.ts 无该条目',
+    note: 'manual §十二『Send With Channel』 T1（TestRunner "Send With Channel" 按钮自动建 manual-test-ch 渠道并 sendNotification(channelId)）；§十二头注声称 sendWithChannel 在 plugins.ts 7 自动测试之列——文档滞后，现树 plugins.ts 无该条目',
   },
   {
     id: 'S6-024',
@@ -242,7 +242,7 @@ export const sowS6a: SowItem[] = [
     name: '移除活动通知',
     std: ['@tauri-apps/plugin-notification.cancel+cancelAll'],
     cov: ['api-gap: notification.remove_active'],
-    note: 'plugins.ts:814（cancel([99999])+cancelAll 无抛错）+ api-gap:206 专用 removeActive()',
+    note: 'plugins『@tauri-apps/plugin-notification.cancel+cancelAll』（cancel([99999])+cancelAll 无抛错）+ gap『notification.remove_active』 专用 removeActive()',
   },
   {
     id: 'S6-025',
@@ -250,7 +250,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '创建通知渠道',
     std: ['@tauri-apps/plugin-notification.createChannel+channels'],
-    note: 'plugins.ts:798（创建后 channels() 含该 id 断言）',
+    note: 'plugins『@tauri-apps/plugin-notification.createChannel+channels』（创建后 channels() 含该 id 断言）',
   },
   {
     id: 'S6-026',
@@ -258,7 +258,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '删除通知渠道',
     std: ['@tauri-apps/plugin-notification.removeChannel'],
-    note: 'plugins.ts:828（remove 后 channels() 不再含该 id 断言）',
+    note: 'plugins『@tauri-apps/plugin-notification.removeChannel』（remove 后 channels() 不再含该 id 断言）',
   },
   {
     id: 'S6-027',
@@ -267,7 +267,7 @@ export const sowS6a: SowItem[] = [
     name: '查询通知渠道',
     std: ['@tauri-apps/plugin-notification.createChannel+channels', '@tauri-apps/plugin-notification.removeChannel'],
     cov: ['driver: notification.channels'],
-    note: 'channels() 数组断言见于 plugins.ts:798/:828 两处；driver:364 盲调',
+    note: 'channels() 数组断言见于 plugins『@tauri-apps/plugin-notification.createChannel+channels』 用例内两处；drv『notification.channels』 盲调',
   },
   {
     id: 'S6-028',
@@ -276,7 +276,7 @@ export const sowS6a: SowItem[] = [
     name: '查询活动通知',
     std: ['@tauri-apps/plugin-notification.pending+active'],
     cov: ['driver: notification.active'],
-    note: 'plugins.ts:848（active() 数组断言）+ driver:358',
+    note: 'plugins『@tauri-apps/plugin-notification.pending+active』（active() 数组断言）+ drv『notification.active』',
   },
   {
     id: 'S6-029',
@@ -285,7 +285,7 @@ export const sowS6a: SowItem[] = [
     name: '查询待处理通知',
     std: ['@tauri-apps/plugin-notification.pending+active'],
     cov: ['driver: notification.pending'],
-    note: 'plugins.ts:848（pending() 数组断言）+ driver:361',
+    note: 'plugins『@tauri-apps/plugin-notification.pending+active』（pending() 数组断言）+ drv『notification.pending』',
   },
   {
     id: 'S6-030',
@@ -293,7 +293,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '取消通知',
     std: ['@tauri-apps/plugin-notification.cancel+cancelAll'],
-    note: 'plugins.ts:814（按 id cancel + cancelAll）；schedule 用例尾部 cancel(id) 同 API（plugins.ts:919）',
+    note: 'plugins『@tauri-apps/plugin-notification.cancel+cancelAll』（按 id cancel + cancelAll）；schedule 用例尾部 cancel(id) 同 API（plugins『@tauri-apps/plugin-notification.notify(schedule at)』）',
   },
   {
     id: 'S6-031',
@@ -301,7 +301,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '注册通知动作监听',
     std: ['@tauri-apps/plugin-notification.onAction register'],
-    note: 'ohos-gap.ts:189（std 层：返回 PluginListener 且 unregister() 可调断言）；同形注册还有 ohos-mobile-plugins.ts:132',
+    note: 'ohos-gap『@tauri-apps/plugin-notification.onAction register』（std 层：返回 PluginListener 且 unregister() 可调断言）；同形注册还有 mop『plugin-notification.registerListener』',
   },
   {
     id: 'S6-032',
@@ -310,7 +310,7 @@ export const sowS6a: SowItem[] = [
     name: '注册通知接收监听',
     std: ['@tauri-apps/plugin-notification.onNotificationReceived register'],
     manual: ['§三十|onNotificationReceived 触发 — 发送后回调'],
-    note: 'ohos-gap.ts:209（注册路径断言）；manual §三十 :600 T1——触发面为平台限制定性（subscribe=@systemapi 需 NOTIFICATION_CONTROLLER，三方不可申请，fired=false 即最终态，非缺陷）',
+    note: 'ohos-gap『@tauri-apps/plugin-notification.onNotificationReceived register』（注册路径断言）；manual §三十『onNotificationReceived 触发』 T1——触发面为平台限制定性（subscribe=@systemapi 需 NOTIFICATION_CONTROLLER，三方不可申请，fired=false 即最终态，非缺陷）',
   },
   {
     id: 'S6-033',
@@ -318,7 +318,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '注册通知动作类型',
     std: ['@tauri-apps/plugin-notification.registerActionTypes'],
-    note: 'ohos-gap.ts:232（std 层 side-effect：注册 tauri-gap-test 类别成功）',
+    note: 'ohos-gap『@tauri-apps/plugin-notification.registerActionTypes』（std 层 side-effect：注册 tauri-gap-test 类别成功）',
   },
   {
     id: 'S6-034',
@@ -326,7 +326,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '注册通知监听',
     std: ['plugin-notification.registerListener'],
-    note: 'ohos-mobile-plugins.ts:132（register_listener→Channel 注册 + remove_listener 注销全链不报错=过）；§三十二 emit/Channel 机制自动测试行',
+    note: 'mop『plugin-notification.registerListener』（register_listener→Channel 注册 + remove_listener 注销全链不报错=过）；§三十二 emit/Channel 机制自动测试行',
   },
   {
     id: 'S6-035',
@@ -335,7 +335,7 @@ export const sowS6a: SowItem[] = [
     name: '点击通知按钮',
     std: ['@tauri-apps/plugin-notification.onAction trigger (manual)'],
     manual: ['§三十|onAction 触发 — 展开通知点 Action 按钮'],
-    note: 'manual §三十 :599 T0（actionId===\'manual-action\' 真机 PASS 2026-08-31，随 §三十二同按钮）；ohos-gap.ts:250 manual 锚点（register+发通知+30s 轮询 fired）',
+    note: 'manual §三十『onAction 触发』 T0（actionId===\'manual-action\' 真机 PASS 2026-08-31，随 §三十二同按钮）；ohos-gap『@tauri-apps/plugin-notification.onAction trigger (manual)』 manual 锚点（register+发通知+30s 轮询 fired）',
   },
   {
     id: 'S6-036',
@@ -343,7 +343,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '冷启通知回调',
     manual: ['§三十二|通知 action 按钮 — 冷启动'],
-    note: 'manual §三十二 :660 T0（杀 app 后点 action→新 pid 拉起+派发无 crash；冷启动 emit 早于监听注册被 warn 吞=预告限制）',
+    note: 'manual §三十二『通知 action 冷启动』 T0（杀 app 后点 action→新 pid 拉起+派发无 crash；冷启动 emit 早于监听注册被 warn 吞=预告限制）',
   },
   {
     id: 'S6-037',
@@ -351,7 +351,7 @@ export const sowS6a: SowItem[] = [
     group: '通知',
     name: '热启通知回调',
     manual: ['§三十二|通知 action 按钮 — 热启动'],
-    note: 'manual §三十二 :661 T1（onNewWant→handleNotificationAction→emit→cb 收到 actionId）',
+    note: 'manual §三十二『热启动』 T1（onNewWant→handleNotificationAction→emit→cb 收到 actionId）',
   },
 
   // ── 全局快捷键（7 条：7✅）──
@@ -362,7 +362,7 @@ export const sowS6a: SowItem[] = [
     name: '注册全局快捷键',
     std: ['@tauri-apps/plugin-global-shortcut.register+isRegistered'],
     cov: ['driver: global-shortcut.register+unregister', 'fault: global-shortcut.register.error', 'driver: global-shortcut.bad-key'],
-    note: 'plugins.ts:1009（注册后 isRegistered===true 断言）；driver:415 全生命周期；fault-injection:175 注入 1300004；driver:418 非法键名错误分支',
+    note: 'plugins『@tauri-apps/plugin-global-shortcut.register+isRegistered』（注册后 isRegistered===true 断言）；drv『global-shortcut.register+unregister』 全生命周期；fault『global-shortcut.register.error』 注入 1300004；drv『global-shortcut.bad-key』 非法键名错误分支',
   },
   {
     id: 'S6-039',
@@ -370,7 +370,7 @@ export const sowS6a: SowItem[] = [
     group: '全局快捷键',
     name: '注销全局快捷键',
     std: ['@tauri-apps/plugin-global-shortcut.unregister+isRegistered'],
-    note: 'plugins.ts:1024（注销后 isRegistered===false 断言）',
+    note: 'plugins『@tauri-apps/plugin-global-shortcut.unregister+isRegistered』（注销后 isRegistered===false 断言）',
   },
   {
     id: 'S6-040',
@@ -379,7 +379,7 @@ export const sowS6a: SowItem[] = [
     name: '注销全部快捷键',
     std: ['@tauri-apps/plugin-global-shortcut.unregisterAll'],
     manual: ['§十七|Unregister All — 注销后快捷键不再触发'],
-    note: 'plugins.ts:1040（unregisterAll 后 false 断言）+ manual §十七 :390 T0（inputConsumer.off 精确注销+按键静默判据，2026-11-05 复验 PASS）',
+    note: 'plugins『@tauri-apps/plugin-global-shortcut.unregisterAll』（unregisterAll 后 false 断言）+ manual §十七『Unregister All』 T0（inputConsumer.off 精确注销+按键静默判据，2026-11-05 复验 PASS）',
   },
   {
     id: 'S6-041',
@@ -387,7 +387,7 @@ export const sowS6a: SowItem[] = [
     group: '全局快捷键',
     name: '循环注册快捷键',
     std: ['@tauri-apps/plugin-global-shortcut.multipleCycles'],
-    note: 'plugins.ts:1052（3 轮 register→isRegistered true→unregister→false 循环断言）',
+    note: 'plugins『@tauri-apps/plugin-global-shortcut.multipleCycles』（3 轮 register→isRegistered true→unregister→false 循环断言）',
   },
   {
     id: 'S6-042',
@@ -395,7 +395,7 @@ export const sowS6a: SowItem[] = [
     group: '全局快捷键',
     name: '注册单修饰键',
     std: ['@tauri-apps/plugin-global-shortcut.singleModifier'],
-    note: 'plugins.ts:1106（CommandOrControl+T 注册断言）',
+    note: 'plugins『@tauri-apps/plugin-global-shortcut.singleModifier』（CommandOrControl+T 注册断言）',
   },
   {
     id: 'S6-043',
@@ -403,7 +403,7 @@ export const sowS6a: SowItem[] = [
     group: '全局快捷键',
     name: '注册双修饰键',
     std: ['@tauri-apps/plugin-global-shortcut.twoModifiers'],
-    note: 'plugins.ts:1121（CommandOrControl+Shift+T 注册断言；平台上限 2 修饰键）',
+    note: 'plugins『@tauri-apps/plugin-global-shortcut.twoModifiers』（CommandOrControl+Shift+T 注册断言；平台上限 2 修饰键）',
   },
   {
     id: 'S6-044',
@@ -412,7 +412,7 @@ export const sowS6a: SowItem[] = [
     name: '触发快捷键回调',
     std: ['@tauri-apps/plugin-global-shortcut.triggerCallback'],
     manual: ['§十七|Register Shortcut — 注册快捷键并物理键盘触发'],
-    note: 'plugins.ts:1095 manual 锚点 + manual §十七 :389 T0（物理键盘触发→Pressed 事件，2026-11-05 复验 PASS；issue C71 后只派发 Pressed 不合成 Released）',
+    note: 'plugins『@tauri-apps/plugin-global-shortcut.triggerCallback』 manual 锚点 + manual §十七『Register Shortcut』 T0（物理键盘触发→Pressed 事件，2026-11-05 复验 PASS；issue C71 后只派发 Pressed 不合成 Released）',
   },
 
   // ── 深链接（9 条：8✅/1🟡）──
@@ -423,7 +423,7 @@ export const sowS6a: SowItem[] = [
     name: '读取当前深链',
     std: ['@tauri-apps/plugin-deep-link.getCurrent'],
     cov: ['driver: deep-link.getCurrent'],
-    note: 'plugins.ts:1264（null|array 类型断言）+ driver:421',
+    note: 'plugins『@tauri-apps/plugin-deep-link.getCurrent』（null|array 类型断言）+ drv『deep-link.getCurrent』',
   },
   {
     id: 'S6-046',
@@ -440,7 +440,7 @@ export const sowS6a: SowItem[] = [
     group: '深链接',
     name: '查询深链注册',
     std: ['@tauri-apps/plugin-deep-link.isRegistered'],
-    note: 'plugins.ts:1274（OHOS 断言统一平台错误「isRegistered is not supported on OpenHarmony」——scheme 静态声明于 module.json5）',
+    note: 'plugins『@tauri-apps/plugin-deep-link.isRegistered』（OHOS 断言统一平台错误「isRegistered is not supported on OpenHarmony」——scheme 静态声明于 module.json5）',
   },
   {
     id: 'S6-048',
@@ -448,7 +448,7 @@ export const sowS6a: SowItem[] = [
     group: '深链接',
     name: '注册注销深链',
     std: ['@tauri-apps/plugin-deep-link.register+unregister'],
-    note: 'plugins.ts:1302（OHOS 断言 register/unregister 均统一拒绝；桌面实跑 register→unregister）',
+    note: 'plugins『@tauri-apps/plugin-deep-link.register+unregister』（OHOS 断言 register/unregister 均统一拒绝；桌面实跑 register→unregister）',
   },
   {
     id: 'S6-049',
@@ -456,7 +456,7 @@ export const sowS6a: SowItem[] = [
     group: '深链接',
     name: '注册深链监听',
     std: ['@tauri-apps/plugin-deep-link.onOpenUrl register'],
-    note: 'plugins.ts:1332（返回 UnlistenFn 类型断言）',
+    note: 'plugins『@tauri-apps/plugin-deep-link.onOpenUrl register』（返回 UnlistenFn 类型断言）',
   },
   {
     id: 'S6-050',
@@ -465,7 +465,7 @@ export const sowS6a: SowItem[] = [
     name: '运行中收链接',
     std: ['@tauri-apps/plugin-deep-link.onOpenUrl trigger (manual)'],
     manual: ['§二十|onOpenUrl 事件触发 — 运行中收到外部链接'],
-    note: 'manual §二十 :427 T0（hdc aa start -U→UI 显示回调 url，2026-08-31 复验 PASS 全链路 hilog）；plugins.ts:1342 manual 锚点',
+    note: 'manual §二十『onOpenUrl』 T0（hdc aa start -U→UI 显示回调 url，2026-08-31 复验 PASS 全链路 hilog）；plugins『@tauri-apps/plugin-deep-link.onOpenUrl trigger (manual)』 manual 锚点',
   },
   {
     id: 'S6-051',
@@ -474,7 +474,7 @@ export const sowS6a: SowItem[] = [
     name: '冷启动取链接',
     std: ['@tauri-apps/plugin-deep-link.getCurrent cold-start (manual)'],
     manual: ['§二十|getCurrent 冷启动 — 首启动链接拉起'],
-    note: 'manual §二十 :428 T0（force-stop→aa start -U 冷启动→getCurrent 返回 coldstart；INITIAL_WANT_URI lazy-take 注入链）；plugins.ts:1355 manual 锚点',
+    note: 'manual §二十『getCurrent 冷启动』 T0（force-stop→aa start -U 冷启动→getCurrent 返回 coldstart；INITIAL_WANT_URI lazy-take 注入链）；plugins『@tauri-apps/plugin-deep-link.getCurrent cold-start (manual)』 manual 锚点',
   },
   {
     id: 'S6-052',
@@ -483,7 +483,7 @@ export const sowS6a: SowItem[] = [
     name: '外部链接唤起',
     std: ['@tauri-apps/plugin-deep-link external launch (manual)'],
     manual: ['§二十|外部链接唤起 app — 跨 app 跳转'],
-    note: 'manual §二十 :429 T0（force-stop 后外部 scheme 唤起到前台，module.json5 skills 匹配）；plugins.ts:1365 manual 锚点',
+    note: 'manual §二十『外部链接唤起』 T0（force-stop 后外部 scheme 唤起到前台，module.json5 skills 匹配）；plugins『@tauri-apps/plugin-deep-link external launch (manual)』 manual 锚点',
   },
   {
     id: 'S6-053',
@@ -491,7 +491,7 @@ export const sowS6a: SowItem[] = [
     group: '深链接',
     name: '触发深链回调',
     manual: ['§九|Opened 事件 — 深度链接触发'],
-    note: 'manual §九 :233 T1（RunEvent::Opened urls 非空触发，hilog Url Debug 字段与 URI 对应，2026-11-05 复验 PASS）——后端回调触发面；前端 onOpenUrl 接收面见 S6-050',
+    note: 'manual §九『Opened 事件』 T1（RunEvent::Opened urls 非空触发，hilog Url Debug 字段与 URI 对应，2026-11-05 复验 PASS）——后端回调触发面；前端 onOpenUrl 接收面见 S6-050',
   },
 
   // ── 单实例（5 条：5✅）──
@@ -501,7 +501,7 @@ export const sowS6a: SowItem[] = [
     group: '单实例',
     name: '首次启动验证',
     manual: ['§十三|App Normal Launch — 首次启动不触发 callback'],
-    note: 'manual §十三 :306 T0（grep single-instance 零命中+完整初始化链，2026-11-05 复验 PASS）',
+    note: 'manual §十三『App Normal Launch』 T0（grep single-instance 零命中+完整初始化链，2026-11-05 复验 PASS）',
   },
   {
     id: 'S6-055',
@@ -509,7 +509,7 @@ export const sowS6a: SowItem[] = [
     group: '单实例',
     name: '二次启动回调',
     manual: ['§十三|Second Launch Callback — 再次启动触发 callback'],
-    note: 'manual §十三 :307 T0（callback fired + onNewWant 送达 + pid 不变，2026-11-05 复验 PASS）',
+    note: 'manual §十三『Second Launch Callback』 T0（callback fired + onNewWant 送达 + pid 不变，2026-11-05 复验 PASS）',
   },
   {
     id: 'S6-056',
@@ -517,7 +517,7 @@ export const sowS6a: SowItem[] = [
     group: '单实例',
     name: '传递启动参数',
     manual: ['§十三|Want Parameters — 二次启动携带 URI'],
-    note: 'manual §十三 :308 T0（args[0] 完整含 ?key=value、args[1] 非空 JSON、cwd=""、pid 不变）',
+    note: 'manual §十三『Want Parameters』 T0（args[0] 完整含 ?key=value、args[1] 非空 JSON、cwd=""、pid 不变）',
   },
   {
     id: 'S6-057',
@@ -525,7 +525,7 @@ export const sowS6a: SowItem[] = [
     group: '单实例',
     name: '无参二次启动',
     manual: ['§十三|Second Launch Without URI — 无 URI 二次启动'],
-    note: 'manual §十三 :309 T1（空 URI 过滤后 args 单元素 + onNewWant length>0）',
+    note: 'manual §十三『Second Launch Without URI』 T1（空 URI 过滤后 args 单元素 + onNewWant length>0）',
   },
   {
     id: 'S6-058',
@@ -534,7 +534,7 @@ export const sowS6a: SowItem[] = [
     name: '验证单实例',
     std: ['@tauri-apps/plugin-single-instance (manual)'],
     manual: ['§十三|Second Launch Callback — 再次启动触发 callback', '§十三|Second Launch Without URI — 无 URI 二次启动'],
-    note: '单实例本体判据=两行的「pid 不变/不会创建新的 app 实例」子句（manual_tests.md:307/:309）；plugins.ts:1632 为 std 锚点（manual 类 fn 仅 console.log，无前端 API，需双进程编排）',
+    note: '单实例本体判据=两行的「pid 不变/不会创建新的 app 实例」子句（manual §十三 second-launch 两行）；plugins『@tauri-apps/plugin-single-instance (manual)』 为 std 锚点（manual 类 fn 仅 console.log，无前端 API，需双进程编排）',
   },
 
   // ── 开机自启（5 条：5✅）──
@@ -545,7 +545,7 @@ export const sowS6a: SowItem[] = [
     name: '查询自启状态',
     std: ['@tauri-apps/plugin-autostart.isEnabled'],
     cov: ['driver: autostart.lifecycle'],
-    note: 'plugins.ts:301（boolean 或 API21 版本统一错误双臂断言）+ manual §六 :145 T0（设置页开关一致性三轮验证）+ driver:433',
+    note: 'plugins『@tauri-apps/plugin-autostart.isEnabled』（boolean 或 API21 版本统一错误双臂断言）+ manual §六『isEnabled()』 T0（设置页开关一致性三轮验证）+ drv『autostart.lifecycle』',
   },
   {
     id: 'S6-060',
@@ -554,7 +554,7 @@ export const sowS6a: SowItem[] = [
     name: '启停开机自启',
     std: ['@tauri-apps/plugin-autostart.enable+disable (no throw)', '@tauri-apps/plugin-autostart.enable+isEnabled+disable'],
     cov: ['driver: autostart.lifecycle'],
-    note: 'plugins.ts:687/:701 两条均 skipOnMobile（startAbility 仅 PC/2in1；手机插件拒操作且后台化 30s 冻结全套件）；driver:433 enable→isEnabled→disable',
+    note: 'plugins『@tauri-apps/plugin-autostart.enable+disable (no throw)』/『@tauri-apps/plugin-autostart.enable+isEnabled+disable』两条均 skipOnMobile（startAbility 仅 PC/2in1；手机插件拒操作且后台化 30s 冻结全套件）；drv『autostart.lifecycle』 enable→isEnabled→disable',
   },
   {
     id: 'S6-061',
@@ -562,7 +562,7 @@ export const sowS6a: SowItem[] = [
     group: '开机自启',
     name: '跳转自启设置',
     manual: ['§六|enable() — 跳转到应用启动管理页面'],
-    note: 'manual §六 :144 T0（跳转 bundleName com.huawei.hmos.settings / pc_app_setup_settings）；OHOS 平台限制：普通应用无法程序化开启，只能引导设置页',
+    note: 'manual §六『enable()』 T0（跳转 bundleName com.huawei.hmos.settings / pc_app_setup_settings）；OHOS 平台限制：普通应用无法程序化开启，只能引导设置页',
   },
   {
     id: 'S6-062',
@@ -570,7 +570,7 @@ export const sowS6a: SowItem[] = [
     group: '开机自启',
     name: '跳转禁用设置',
     manual: ['§六|disable() — 跳转到应用启动管理页面'],
-    note: 'manual §六 :146 T1（disable 与 enable 同目标页面，由用户手动操作）',
+    note: 'manual §六『disable()』 T1（disable 与 enable 同目标页面，由用户手动操作）',
   },
   {
     id: 'S6-063',
@@ -578,7 +578,7 @@ export const sowS6a: SowItem[] = [
     group: '开机自启',
     name: '自启完整流程',
     manual: ['§六|enable → 手动开启 → isEnabled → disable → 手动关闭 → isEnabled'],
-    note: 'manual §六 :147 T1（enable→手动开→isEnabled true→disable→手动关→isEnabled false 全流程）',
+    note: 'manual §六『full-cycle』 T1（enable→手动开→isEnabled true→disable→手动关→isEnabled false 全流程）',
   },
 
   // ── 日志（6 条：5✅/1❌）──
@@ -589,7 +589,7 @@ export const sowS6a: SowItem[] = [
     name: '写入trace日志',
     std: ['@tauri-apps/plugin-log.trace'],
     cov: ['driver: log.trace'],
-    note: 'plugins.ts:83（smoke 级：可调用不报错；log 插件无可前端读的目标，非假绿——源码注释申明）+ driver:343',
+    note: 'plugins『@tauri-apps/plugin-log.trace』（smoke 级：可调用不报错；log 插件无可前端读的目标，非假绿——源码注释申明）+ drv『log.trace』',
   },
   {
     id: 'S6-065',
@@ -597,7 +597,7 @@ export const sowS6a: SowItem[] = [
     group: '日志',
     name: '写入debug日志',
     std: ['@tauri-apps/plugin-log.debug'],
-    note: 'plugins.ts:91（smoke 级）；cov 无 debug 分级条目（driver 仅 trace/info/warn/error 四级）',
+    note: 'plugins『@tauri-apps/plugin-log.debug』（smoke 级）；cov 无 debug 分级条目（driver 仅 trace/info/warn/error 四级）',
   },
   {
     id: 'S6-066',
@@ -606,7 +606,7 @@ export const sowS6a: SowItem[] = [
     name: '写入info日志',
     std: ['@tauri-apps/plugin-log.info'],
     cov: ['driver: log.info'],
-    note: 'plugins.ts:99 + driver:346',
+    note: 'plugins『@tauri-apps/plugin-log.info』 + drv『log.info』',
   },
   {
     id: 'S6-067',
@@ -615,7 +615,7 @@ export const sowS6a: SowItem[] = [
     name: '写入warn日志',
     std: ['@tauri-apps/plugin-log.warn'],
     cov: ['driver: log.warn'],
-    note: 'plugins.ts:107 + driver:349',
+    note: 'plugins『@tauri-apps/plugin-log.warn』 + drv『log.warn』',
   },
   {
     id: 'S6-068',
@@ -624,19 +624,20 @@ export const sowS6a: SowItem[] = [
     name: '写入error日志',
     std: ['@tauri-apps/plugin-log.error'],
     cov: ['driver: log.error'],
-    note: 'plugins.ts:115 + driver:352',
+    note: 'plugins『@tauri-apps/plugin-log.error』 + drv『log.error』',
   },
   {
     id: 'S6-069',
     section: '六',
     group: '日志',
     name: '统一日志输出',
+    partialAuto: 'runtime-skip',
     std: [
       '@tauri-apps/plugin-log.attachLogger round-trip',
       '@tauri-apps/plugin-log.attachConsole',
     ],
     plan: { kind: 'auto', batch: 'B' },
-    note: 'B 批已补（plugins.ts）：attachLogger 回环（wired 平台断言 marker 捕获+level+unlisten 停投递）+ attachConsole（API 面+unlisten）。OHOS 平台真值=统一到 hilog：app 配置 skip_logger+仅 Stdout target、全局 logger=ohos_log，log://log 事件不发（回环臂 honest skip 披露，见 1127 修订）；无条件可失败断言=两用例的 UnlistenFn 类型断言 + info() 走 plugin:log|log 命令（插件未注册/命令未路由即红）——「OK 不建在 skip 上」的本条底线由此承重；两用例各发 sow-log-<uniq> marker，JS info()→Rust log 命令→ohos_log→hilog，验证轮 grep hilog `sow-log-` 即统一输出设备级证据。五个分级 smoke（S6-064..068）不等价于统一输出',
+    note: 'B 批已补（plugins.ts）：attachLogger 回环（wired 平台断言 marker 捕获+level+unlisten 停投递）+ attachConsole（API 面+unlisten）。OHOS 平台真值=统一到 hilog：app 配置 skip_logger+仅 Stdout target、全局 logger=ohos_log，log://log 事件不发（回环臂 honest skip 披露，见 1127 修订）；无条件可失败断言=两用例的 UnlistenFn 类型断言 + info() 走 plugin:log|log 命令（插件未注册/命令未路由即红）。1130 review T262R-5 登记 partialAuto:「runtime-skip」——承重臂（marker 捕获）在目标设备运行期 skip，条目不折算 ✅：设备级统一输出证据=hilog 侧 `sow-log-` marker（两用例各发一个，JS info()→Rust log 命令→ohos_log→hilog，验证轮 grep hilog 即得）。五个分级 smoke（S6-064..068）不等价于统一输出',
   },
 
   // ── 系统信息（10 条：10✅）──
@@ -647,7 +648,7 @@ export const sowS6a: SowItem[] = [
     name: '查询平台标识',
     std: ['@tauri-apps/plugin-os.platform'],
     manual: ['§五|platform() — 平台标识返回值'],
-    note: 'plugins.ts:68（非空字符串断言）+ manual §五 :131 T0（返回 "ohos" 非 "linux"）',
+    note: 'plugins『@tauri-apps/plugin-os.platform』（非空字符串断言）+ manual §五『platform()』 T0（返回 "ohos" 非 "linux"）',
   },
   {
     id: 'S6-071',
@@ -665,7 +666,7 @@ export const sowS6a: SowItem[] = [
     name: '查询系统类型',
     std: ['@tauri-apps/plugin-os.type'],
     manual: ['§五|type() — OS 类型返回值'],
-    note: 'ohos-gap.ts:40（OHOS 断言精确值 "ohos"）+ manual §五 :132 T0',
+    note: 'ohos-gap『@tauri-apps/plugin-os.type』（OHOS 断言精确值 "ohos"）+ manual §五『type()』 T0',
   },
   {
     id: 'S6-073',
@@ -674,7 +675,7 @@ export const sowS6a: SowItem[] = [
     name: '查询系统家族',
     std: ['@tauri-apps/plugin-os.family'],
     manual: ['§五|family() — 系统家族返回值'],
-    note: 'ohos-gap.ts:54（OHOS 断言 "ohos"——有意不归 unix，cfg(target_env="ohos") 分支，2026-08-27 真机验证）+ manual §五 :134（文档仍写 "unix"，滞后于收紧后的 auto 断言）',
+    note: 'ohos-gap『@tauri-apps/plugin-os.family』（OHOS 断言 "ohos"——有意不归 unix，cfg(target_env="ohos") 分支，2026-08-27 真机验证）+ manual §五『family()』（文档仍写 "unix"，滞后于收紧后的 auto 断言）',
   },
   {
     id: 'S6-074',
@@ -683,7 +684,7 @@ export const sowS6a: SowItem[] = [
     name: '查询CPU架构',
     std: ['@tauri-apps/plugin-os.arch'],
     manual: ['§五|arch() — 架构返回值'],
-    note: 'ohos-gap.ts:70（OHOS 断言 "aarch64"）+ manual §五 :135 T1',
+    note: 'ohos-gap『@tauri-apps/plugin-os.arch』（OHOS 断言 "aarch64"）+ manual §五『arch()』 T1',
   },
   {
     id: 'S6-075',
@@ -692,7 +693,7 @@ export const sowS6a: SowItem[] = [
     name: '查询系统版本',
     std: ['@tauri-apps/plugin-os.version'],
     manual: ['§五|version() — 版本号返回值'],
-    note: 'ohos-gap『@tauri-apps/plugin-os.version』（任务1已落地：OHOS 断言真实版本 major>0；若回落 0.0.0 占位态则诚实 skip 不误报红）+ manual §五 T1（1127 修订：文档行预期已从 "0.0.0" 占位改为真实版本——原行滞后于任务1）',
+    note: 'ohos-gap『@tauri-apps/plugin-os.version』（任务1已落地：OHOS 断言真实版本 major>0；1130 review T262R-5 收紧——占位 0.0.0 在 OHOS 上已从诚实 skip 改为回归红：任务1若静默回退，用例直接红，不再被 skip 臂掩盖；off-OHOS 占位仍是合法 os_info 解析失败态，仅记录不失败）+ manual §五 T1（1127 修订：文档行预期已从 "0.0.0" 占位改为真实版本——原行滞后于任务1）',
   },
   {
     id: 'S6-076',
@@ -701,7 +702,7 @@ export const sowS6a: SowItem[] = [
     name: '查询系统语言',
     std: ['@tauri-apps/plugin-os.locale'],
     cov: ['driver: os.locale'],
-    note: 'ohos-gap.ts:143（BCP-47 或 null 契约断言）+ driver:340；manual 无行（§三十:591 约定 auto 已覆盖的 os 七项移出文档）',
+    note: 'ohos-gap『@tauri-apps/plugin-os.locale』（BCP-47 或 null 契约断言）+ drv『os.locale』；manual 无行（§三十 头部约定（非用例行） 约定 auto 已覆盖的 os 七项移出文档）',
   },
   {
     id: 'S6-077',
@@ -710,7 +711,7 @@ export const sowS6a: SowItem[] = [
     name: '查询主机名',
     std: ['@tauri-apps/plugin-os.hostname'],
     cov: ['driver: os.hostname'],
-    note: 'ohos-gap.ts:166（null 或非空字符串断言）+ driver:337',
+    note: 'ohos-gap『@tauri-apps/plugin-os.hostname』（null 或非空字符串断言）+ drv『os.hostname』',
   },
   {
     id: 'S6-078',
@@ -719,7 +720,7 @@ export const sowS6a: SowItem[] = [
     name: '查询换行符',
     std: ['@tauri-apps/plugin-os.eol'],
     manual: ['§五|eol() — 行尾标记返回值'],
-    note: 'ohos-gap.ts:82（OHOS 断言 "\\n" POSIX 行尾）+ manual §五 :136 T1',
+    note: 'ohos-gap『@tauri-apps/plugin-os.eol』（OHOS 断言 "\\n" POSIX 行尾）+ manual §五『eol()』 T1',
   },
   {
     id: 'S6-079',
@@ -727,7 +728,7 @@ export const sowS6a: SowItem[] = [
     group: '系统信息',
     name: '查询可执行后缀',
     std: ['@tauri-apps/plugin-os.exeExtension'],
-    note: 'ohos-gap.ts:96（OHOS 断言空串——非 Windows 无 .exe 后缀）；manual 无行（同 §三十:591 约定）',
+    note: 'ohos-gap『@tauri-apps/plugin-os.exeExtension』（OHOS 断言空串——非 Windows 无 .exe 后缀）；manual 无行（同 §三十 头部约定（非用例行） 约定）',
   },
 
   // ── 文件系统（9 条：6✅/3🟡）──
@@ -738,7 +739,7 @@ export const sowS6a: SowItem[] = [
     name: '文件读写往返',
     std: ['@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir'],
     cov: ['driver: fs.write+read.roundtrip'],
-    note: 'plugins.ts:260（writeFile→readFile 内容逐字节断言）+ driver:367（writeTextFile→readTextFile→remove）',
+    note: 'plugins『@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir』（writeFile→readFile 内容逐字节断言）+ drv『fs.write+read.roundtrip』（writeTextFile→readTextFile→remove）',
   },
   {
     id: 'S6-081',
@@ -748,7 +749,7 @@ export const sowS6a: SowItem[] = [
     std: ['@tauri-apps/plugin-fs.open+write+readFile'],
     cov: ['api-gap: fs.open+write'],
     plan: { kind: 'auto', batch: 'C2' },
-    note: 'C2 已平移（2026-11-10）：plugins.ts 新 std 条目（api-gap.ts:113 同源真断言化：open(write/create/truncate)→write 断字节数→close→readFile 逐字节比对→remove 清理；68B 确定性 payload）',
+    note: 'C2 已平移（2026-11-10）：plugins.ts 新 std 条目（gap『fs.open+write』 同源真断言化：open(write/create/truncate)→write 断字节数→close→readFile 逐字节比对→remove 清理；68B 确定性 payload）',
   },
   {
     id: 'S6-082',
@@ -758,7 +759,7 @@ export const sowS6a: SowItem[] = [
     std: ['@tauri-apps/plugin-fs.readTextFileLines'],
     cov: ['api-gap: fs.readTextFileLines+next'],
     plan: { kind: 'auto', batch: 'C2' },
-    note: 'C2 已平移（2026-11-10）：plugins.ts 新 std 条目（api-gap.ts:122 同源，补第二行 + done 断言：writeTextFile 两行→next×2 收齐→第三次 next done===true）',
+    note: 'C2 已平移（2026-11-10）：plugins.ts 新 std 条目（gap『fs.readTextFileLines+next』 同源，补第二行 + done 断言：writeTextFile 两行→next×2 收齐→第三次 next done===true）',
   },
   {
     id: 'S6-083',
@@ -767,7 +768,7 @@ export const sowS6a: SowItem[] = [
     name: '读取目录列表',
     std: ['@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir'],
     cov: ['driver: fs.readDir.cache', 'bad-input: bad.fs.read_dir.nonexistent'],
-    note: 'plugins.ts:260（readDir entries.length>=1 断言）+ driver:370 + bad:1091 不存在路径错误分支',
+    note: 'plugins『@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir』（readDir entries.length>=1 断言）+ drv『fs.readDir.cache』 + bad『bad.fs.read_dir.nonexistent』 不存在路径错误分支',
   },
   {
     id: 'S6-084',
@@ -776,7 +777,7 @@ export const sowS6a: SowItem[] = [
     name: '判断路径存在',
     std: ['@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir'],
     cov: ['driver: fs.exists.cache'],
-    note: 'plugins.ts:260（写入后 exists===true、删除后 false 双向断言）+ driver:373',
+    note: 'plugins『@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir』（写入后 exists===true、删除后 false 双向断言）+ drv『fs.exists.cache』',
   },
   {
     id: 'S6-085',
@@ -785,7 +786,7 @@ export const sowS6a: SowItem[] = [
     name: '目录建删往返',
     std: ['@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir'],
     cov: ['driver: fs.mkdir+remove.roundtrip', 'bad-input: bad.fs.mkdir.empty_path'],
-    note: 'plugins.ts:260（mkdir recursive→remove recursive→exists false）+ driver:376 + bad:1094 空路径错误分支',
+    note: 'plugins『@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir』（mkdir recursive→remove recursive→exists false）+ drv『fs.mkdir+remove.roundtrip』 + bad『bad.fs.mkdir.empty_path』 空路径错误分支',
   },
   {
     id: 'S6-086',
@@ -794,7 +795,7 @@ export const sowS6a: SowItem[] = [
     name: '查询文件状态',
     std: ['@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir'],
     cov: ['driver: fs.stat.cache'],
-    note: 'plugins.ts:260（stat size 与写入字节数相等断言）+ driver:382',
+    note: 'plugins『@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir』（stat size 与写入字节数相等断言）+ drv『fs.stat.cache』',
   },
   {
     id: 'S6-087',
@@ -811,7 +812,7 @@ export const sowS6a: SowItem[] = [
     group: '文件系统',
     name: '文件全链路操作',
     std: ['@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir'],
-    note: 'plugins.ts:260 即全链路本体：mkdir→writeFile→stat→readFile→exists→readDir→removeFile→removeDir 八步串联双向断言（appCacheDir 隔离目录）',
+    note: 'plugins『@tauri-apps/plugin-fs.mkdir+writeFile+stat+readFile+exists+readDir+removeFile+removeDir』 即全链路本体：mkdir→writeFile→stat→readFile→exists→readDir→removeFile→removeDir 八步串联双向断言（appCacheDir 隔离目录）',
   },
 
   // ── 键值存储（7 条：6✅/1🟡）──
@@ -822,7 +823,7 @@ export const sowS6a: SowItem[] = [
     name: '获取存储实例',
     std: ['@tauri-apps/plugin-store.set+get+has+keys+entries+delete'],
     cov: ['api-gap: store.get', 'driver: store.lifecycle'],
-    note: 'plugins.ts:1385 以 load() 取实例（uniq 文件名隔离）+ api-gap:141（get 不创建：文件不存在返回 null）+ driver:397',
+    note: 'plugins『@tauri-apps/plugin-store.set+get+has+keys+entries+delete』 以 load() 取实例（uniq 文件名隔离）+ gap『store.get』（get 不创建：文件不存在返回 null）+ drv『store.lifecycle』',
   },
   {
     id: 'S6-090',
@@ -830,7 +831,7 @@ export const sowS6a: SowItem[] = [
     group: '键值存储',
     name: '测试存储读写',
     std: ['@tauri-apps/plugin-store.set+get+has+keys+entries+delete'],
-    note: 'plugins.ts:1385（set→get 值相等、has、keys 含、length>=1、entries 含、delete 返回 true→get undefined→has false 全断言）',
+    note: 'plugins『@tauri-apps/plugin-store.set+get+has+keys+entries+delete』（set→get 值相等、has、keys 含、length>=1、entries 含、delete 返回 true→get undefined→has false 全断言）',
   },
   {
     id: 'S6-091',
@@ -839,7 +840,7 @@ export const sowS6a: SowItem[] = [
     name: '测试存储生命周期',
     std: ['@tauri-apps/plugin-store.set+get+has+keys+entries+delete'],
     cov: ['driver: store.lifecycle'],
-    note: 'driver:397 全生命周期（load→set→get→has→keys→values→length→entries→reload→save→delete→clear→close）；std 侧 load→CRUD→close（:1385，刻意不碰 Exit/Drop 路径——见 §二十三头注 defense-in-depth 说明）',
+    note: 'drv『store.lifecycle』 全生命周期（load→set→get→has→keys→values→length→entries→reload→save→delete→clear→close）；std 侧 load→CRUD→close（plugins『@tauri-apps/plugin-store.set+get+has+keys+entries+delete』，刻意不碰 Exit/Drop 路径——见 §二十三头注 defense-in-depth 说明）',
   },
   {
     id: 'S6-092',
@@ -849,7 +850,7 @@ export const sowS6a: SowItem[] = [
     std: ['@tauri-apps/plugin-store.reset'],
     cov: ['driver: store.reset'],
     plan: { kind: 'auto', batch: 'C2' },
-    note: 'C2 已平移（2026-11-10）：plugins.ts 新 std 条目（driver:400 同源：load uniq→set k1/k2→length≥2→reset→双 get undefined+length===0→close；JS API store.reset() d.ts:87）',
+    note: 'C2 已平移（2026-11-10）：plugins.ts 新 std 条目（drv『store.reset』 同源：load uniq→set k1/k2→length≥2→reset→双 get undefined+length===0→close；JS API store.reset() 的 packages/api d.ts 契约）',
   },
   {
     id: 'S6-093',
@@ -858,7 +859,7 @@ export const sowS6a: SowItem[] = [
     name: '保存存储数据',
     manual: ['§二十三|Store Persist — set+save 落盘'],
     cov: ['driver: store.lifecycle'],
-    note: 'manual §二十三 :479 T0（store.save() done 落盘 manual-store.json，autotest 不调 save()、本用例补此路径）+ driver:397 save 步',
+    note: 'manual §二十三『Store Persist』 T0（store.save() done 落盘 manual-store.json，autotest 不调 save()、本用例补此路径）+ drv『store.lifecycle』 save 步',
   },
   {
     id: 'S6-094',
@@ -866,7 +867,7 @@ export const sowS6a: SowItem[] = [
     group: '键值存储',
     name: '验证数据持久',
     manual: ['§二十三|Store Verify — 重启后数据留存'],
-    note: 'manual §二十三 :480 T0（force-stop 重启后 sentinel 逐字一致，磁盘反序列化恢复）',
+    note: 'manual §二十三『Store Verify』 T0（force-stop 重启后 sentinel 逐字一致，磁盘反序列化恢复）',
   },
   {
     id: 'S6-095',
@@ -874,7 +875,7 @@ export const sowS6a: SowItem[] = [
     group: '键值存储',
     name: '退出无卡死',
     manual: ['§二十三|Store Exit — 退出无 appfreeze'],
-    note: 'manual §二十三 :481 T1（关窗→Exit 全程 125ms 干净退出、零 StoreInner locked 异常、faultlog 无新增；验证 Drop-skip store.rs:644 + Exit save_or_skip store.rs:555）',
+    note: 'manual §二十三『Store Exit』 T1（关窗→Exit 全程 125ms 干净退出、零 StoreInner locked 异常、faultlog 无新增；验证 store.rs impl Drop for Store 兜底 + Exit save_or_skip）',
   },
 
   // ── 数据库（2 条：1✅/1🟡）──
@@ -886,7 +887,7 @@ export const sowS6a: SowItem[] = [
     std: ['@tauri-apps/plugin-sql.sqlite.memory'],
     cov: ['driver: sql.sqlite.memory', 'driver: sql.sqlite.bad-sql'],
     plan: { kind: 'auto', batch: 'C2' },
-    note: 'C2 已平移（2026-11-10）：plugins.ts 新 std 条目（driver:403 同源：sqlite::memory: CREATE/INSERT 参数化/SELECT 往返/close true；既有 std 用例只覆盖文件型 .db，bad-SQL 错误分支留在 cov 层）',
+    note: 'C2 已平移（2026-11-10）：plugins.ts 新 std 条目（drv『sql.sqlite.memory』 同源：sqlite::memory: CREATE/INSERT 参数化/SELECT 往返/close true；既有 std 用例只覆盖文件型 .db，bad-SQL 错误分支留在 cov 层）',
   },
   {
     id: 'S6-097',
@@ -895,7 +896,7 @@ export const sowS6a: SowItem[] = [
     name: '测试SQL数据库',
     std: ['@tauri-apps/plugin-sql.load+execute+select+close'],
     cov: ['driver: sql.sqlite.bad-sql'],
-    note: 'plugins.ts:1412（文件型 sqlite：insert rowsAffected===1、select 1 行、name===\'alice\'、close===true 全断言）+ driver:406 错误分支',
+    note: 'plugins『@tauri-apps/plugin-sql.load+execute+select+close』（文件型 sqlite：insert rowsAffected===1、select 1 行、name===\'alice\'、close===true 全断言）+ drv『sql.sqlite.bad-sql』 错误分支',
   },
 
   // ── 窗口状态（3 条：2✅/1⚠️）──
@@ -909,7 +910,7 @@ export const sowS6a: SowItem[] = [
       'window-state save_window_state + restore_state round-trip (all flags)',
     ],
     cov: ['driver: window-state.save+restore'],
-    note: 'plugins『@tauri-apps/plugin-window-state.filename+save+restore』（filename 非空断言；1127 补真读回——缩到 400x300 落定→save→改 600x450→restore→轮询断言回到 400x300，review tauri#262 item 12）+ core『window-state save_window_state + restore_state round-trip (all flags)』（全 flag 63 往返，p3-restore-state-lock-hygiene 回归防护；1127 补存前/存后 innerSize 读回断言）+ driver:436',
+    note: 'plugins『@tauri-apps/plugin-window-state.filename+save+restore』（filename 非空断言；1127 补真读回——清 min 约束后缩到 PhysicalSize(1000,700) 落定→save→改 PhysicalSize(1100,770)→restore→轮询断言回到 1000x700，review tauri#262 item 12）+ core『window-state save_window_state + restore_state round-trip (all flags)』（全 flag 63 往返，p3-restore-state-lock-hygiene 回归防护；1130 review T262R-7 重写为真往返——旧体 save/restore 之间不变几何，no-op restore 也过；现同尺寸 1000x700→1100x770→save→restore→轮询回 1000x700，finally 恢复初始几何+约束+ALL 保存）+ drv『window-state.save+restore』',
   },
   {
     id: 'S6-099',
@@ -919,7 +920,7 @@ export const sowS6a: SowItem[] = [
     std: ['@tauri-apps/plugin-window-state.clear round-trip'],
     cov: ['driver: cmd.clear_window_state'],
     plan: { kind: 'auto', batch: 'B' },
-    note: 'B 批已补（plugins.ts）：save 确保状态文件存在→clear 断 deleted===true 且 state_file=<appConfigDir>/.window-state.json 前缀→幂等二断 deleted===false→尾态 re-save 保后续启动几何。命令走 cmd.rs clear_window_state（与 TR:3482-3484 按钮同源，cov:268 专条保留）',
+    note: 'B 批已补（plugins.ts）：save 确保状态文件存在→clear 断 deleted===true 且 state_file=<appConfigDir>/.window-state.json 前缀→幂等二断 deleted===false→尾态 re-save 保后续启动几何。命令走 cmd.rs clear_window_state（与 TR『window-state clear』按钮同源，cov『driver: cmd.clear_window_state』专条保留）',
   },
   {
     id: 'S6-100',
@@ -931,6 +932,6 @@ export const sowS6a: SowItem[] = [
       '@tauri-apps/plugin-window-state.filename+save+restore',
       'window-state save_window_state + restore_state round-trip (all flags)',
     ],
-    note: 'manual §二十一 :441 T0（拖动→save→force-stop 重启→窗口闪回保存位置，用户视觉确认 2026-08-31）；std 侧 StateFlags.ALL 保存含 outer_position 回写（plugins.ts:660-665 注释）+ core.ts:1302 POSITION flag 路径',
+    note: 'manual §二十一『窗口位置记忆与恢复』 T0（拖动→save→force-stop 重启→窗口闪回保存位置，用户视觉确认 2026-08-31）；std 侧 StateFlags.ALL 保存含 outer_position 回写（plugin-window-state save 用例内注释）+ core POSITION flag 路径用例',
   },
 ];

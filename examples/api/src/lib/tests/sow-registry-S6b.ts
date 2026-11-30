@@ -14,7 +14,7 @@ export const sowS6b: SowItem[] = [
     name: '持久化目录授权',
     std: ['@tauri-apps/plugin-persisted-scope.allow+persist'],
     cov: ['driver: cmd.test_persisted_scope'],
-    note: 'plugins.ts:1492 断言 allow_ok===true（allow_directory 生效）',
+    note: 'plugins『@tauri-apps/plugin-persisted-scope.allow+persist』 断言 allow_ok===true（allow_directory 生效）',
   },
   {
     id: 'S6-102',
@@ -23,7 +23,7 @@ export const sowS6b: SowItem[] = [
     name: '保存fs授权',
     std: ['@tauri-apps/plugin-persisted-scope.allow+persist'],
     cov: ['driver: cmd.test_persisted_scope'],
-    note: 'plugins.ts:1493-1494 断言 state_file_exists===true 且 size>0（scope 落盘 .persisted-scope）',
+    note: 'plugins『@tauri-apps/plugin-persisted-scope.allow+persist』 断言 state_file_exists===true 且 size>0（scope 落盘 .persisted-scope）',
   },
   {
     id: 'S6-103',
@@ -43,7 +43,7 @@ export const sowS6b: SowItem[] = [
     name: '测试持久化Scope',
     std: ['@tauri-apps/plugin-persisted-scope.allow+persist'],
     cov: ['driver: cmd.test_persisted_scope'],
-    note: 'clear→test→allow_ok/state_file/size 三断言（plugins.ts:1485-1500）',
+    note: 'clear→test→allow_ok/state_file/size 三断言（plugins『@tauri-apps/plugin-persisted-scope.allow+persist』）',
   },
   {
     id: 'S6-105',
@@ -63,7 +63,7 @@ export const sowS6b: SowItem[] = [
     group: '网络请求',
     name: '发起GET请求',
     std: ['@tauri-apps/plugin-http.fetch (GET)'],
-    note: 'plugins.ts:134-135 status===200（localhost:3003 echo）',
+    note: 'plugins『@tauri-apps/plugin-http.fetch (GET)』 status===200（localhost:3003 echo）',
   },
   {
     id: 'S6-107',
@@ -71,7 +71,7 @@ export const sowS6b: SowItem[] = [
     group: '网络请求',
     name: '发起POST请求',
     std: ['@tauri-apps/plugin-http.fetch (POST)'],
-    note: 'plugins.ts:149-153 status===200 + echo body 全等',
+    note: 'plugins『@tauri-apps/plugin-http.fetch (POST)』 status===200 + echo body 全等',
   },
   {
     id: 'S6-108',
@@ -100,7 +100,7 @@ export const sowS6b: SowItem[] = [
     group: '网络请求',
     name: '解析JSON响应',
     std: ['@tauri-apps/plugin-http.fetch (JSON parse)'],
-    note: 'plugins.ts:225-226 断言 JSON 对象 + title 属性',
+    note: 'plugins『@tauri-apps/plugin-http.fetch (JSON parse)』 断言 JSON 对象 + title 属性',
   },
   {
     id: 'S6-112',
@@ -108,7 +108,7 @@ export const sowS6b: SowItem[] = [
     group: '网络请求',
     name: '验证HTTPS请求',
     std: ['@tauri-apps/plugin-http.fetch (HTTPS/rustls-tls)'],
-    note: 'plugins.ts:234-242 https://www.example.com status===200 + url 前缀 https://',
+    note: 'plugins『@tauri-apps/plugin-http.fetch (HTTPS/rustls-tls)』 https://www.example.com status===200 + url 前缀 https://',
   },
   {
     id: 'S6-113',
@@ -122,7 +122,7 @@ export const sowS6b: SowItem[] = [
       'bad-input: bad.fetch.refused_port',
       'bad-input: bad.fetch.blackhole',
     ],
-    note: 'std plugins.ts:253-254 断言 404/!ok；cov 拒连/空 URL/黑洞错误分支',
+    note: 'std plugins『@tauri-apps/plugin-http.fetch (error handling)』 断言 404/!ok；cov 拒连/空 URL/黑洞错误分支',
   },
   {
     id: 'S6-114',
@@ -131,7 +131,7 @@ export const sowS6b: SowItem[] = [
     name: '请求本地服务',
     std: ['@tauri-apps/plugin-http.fetch (GET)'],
     cov: ['driver: http.fetch.localhost'],
-    note: '本地服务形态由 std http 用例承载：全部 std 用例打 localhost:3003 本地 echo server（plugins.ts:125-128），GET 为代表（cov driverCase 专行打 localhost:3005）',
+    note: '本地服务形态由 std http 用例承载：全部 std 用例打 localhost:3003 本地 echo server（plugins http fetch 用例族，localhost:3003 echo），GET 为代表（cov driverCase 专行打 localhost:3005）',
   },
 
   // ── 行 16 WebSocket（plugin-websocket）──
@@ -142,7 +142,7 @@ export const sowS6b: SowItem[] = [
     name: '测试WebSocket',
     std: ['@tauri-apps/plugin-websocket.connect+send+echo+disconnect'],
     cov: ['driver: websocket.connect.refused'],
-    note: 'std plugins.ts:1445-1448 断言 Text echo ping + Binary echo（ws://localhost:3004）；cov 为拒连错误分支',
+    note: 'std plugins『@tauri-apps/plugin-websocket.connect+send+echo+disconnect』 断言 Text echo ping + Binary echo（ws://localhost:3004）；cov 为拒连错误分支',
   },
 
   // ── 行 17 文件上传（plugin-upload）──
@@ -153,7 +153,7 @@ export const sowS6b: SowItem[] = [
     name: '上传文件',
     std: ['@tauri-apps/plugin-upload.upload (echo+progress)'],
     manual: ['§二十四|Upload — echo + progress 触发'],
-    note: 'std plugins.ts:1475 断言响应体非空（64KB→localhost:3003/up）；manual §二十四 :493 T0 真机复验',
+    note: 'std plugins『@tauri-apps/plugin-upload.upload (echo+progress)』 断言响应体非空（64KB→localhost:3003/up）；manual §二十四『Upload』 T0 真机复验',
   },
   {
     id: 'S6-117',
@@ -172,7 +172,7 @@ export const sowS6b: SowItem[] = [
     name: '上传触发进度',
     std: ['@tauri-apps/plugin-upload.upload (echo+progress)'],
     manual: ['§二十四|Upload — echo + progress 触发'],
-    note: 'std 仅注册 progress 回调未断言触发（plugins.ts:1471-1473）；触发断言由 manual §二十四 T0 行承载（progress events: 8，BLOCK2 item 5 同口径）',
+    note: 'std 仅注册 progress 回调未断言触发（plugins『@tauri-apps/plugin-upload.upload (echo+progress)』）；触发断言由 manual §二十四 T0 行承载（progress events: 8，BLOCK2 item 5 同口径）',
   },
 
   // ── 行 18 本地服务（plugin-localhost）──
@@ -183,7 +183,7 @@ export const sowS6b: SowItem[] = [
     name: '请求本地资源',
     std: ['@tauri-apps/plugin-localhost.fetch 200'],
     manual: ['§二十五|Localhost fetch — 200 + CORS 放行'],
-    note: 'std plugins.ts:1507-1510 断言 200 + body 非空（127.0.0.1:3005/index.html）；manual §二十五 T0；源码该条目缺 category 字段，runner 按「非 manual」实跑',
+    note: 'std plugins『@tauri-apps/plugin-upload.download (localhost:3005)』 断言 200 + body 非空（127.0.0.1:3005/index.html）；manual §二十五 T0；源码该条目缺 category 字段，runner 按「非 manual」实跑',
   },
 
   // ── 行 19 扫码（plugin-barcode-scanner）──
@@ -193,7 +193,7 @@ export const sowS6b: SowItem[] = [
     group: '扫码',
     name: '查询相机权限',
     std: ['plugin-barcode-scanner.check_permissions'],
-    note: 'ohos-mobile-plugins.ts:78-79 断言 camera ∈ granted/denied/prompt/unknown',
+    note: 'mop『plugin-barcode-scanner.check_permissions』 断言 camera ∈ granted/denied/prompt/unknown',
   },
   {
     id: 'S6-121',
@@ -201,7 +201,7 @@ export const sowS6b: SowItem[] = [
     group: '扫码',
     name: '拉起相机扫码',
     manual: ['§三十一|扫码 — 拉起相机扫码'],
-    note: 'manual :636 T0；双态：desktop 形态 ScanKit 1011 平台限制（官方不支持 PC/2in1），mobile 形态 08-29 Mate 70 真机 PASS；按钮 TestRunner.svelte:3103/:4141',
+    note: 'manual §三十一『扫码』T0；双态：desktop 形态 ScanKit 1011 平台限制（官方不支持 PC/2in1），mobile 形态 08-29 Mate 70 真机 PASS；按钮 manualBarcodeScan',
   },
   {
     id: 'S6-122',
@@ -209,7 +209,7 @@ export const sowS6b: SowItem[] = [
     group: '扫码',
     name: '扫码振动反馈',
     manual: ['§三十一|扫码成功振动反馈'],
-    note: 'manual :637 T1（vibrator.startVibration 100ms，08-29 mobile 真机 PASS）；按钮 TestRunner.svelte:3130/:4142',
+    note: 'manual §三十一『扫码成功振动反馈』T1（vibrator.startVibration 100ms，08-29 mobile 真机 PASS）；按钮 manualBarcodeVibrate',
   },
   {
     id: 'S6-123',
@@ -224,7 +224,7 @@ export const sowS6b: SowItem[] = [
       batch: 'C2',
       reason: '双态：桌面形态 excluded（ScanKit 拉不起 1011 实证）；移动形态 manual 行',
     },
-    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts（wrapManual 锚名 barcodeCancel）+ TR Barcode Cancel 按钮（invoke plugin:barcode-scanner|cancel；desktop=干净 resolve 契约 PASS，mobile=扫码中点按页面关闭）+ manual_tests.md §三十一新行（T1 双态披露，Plugin.ets:205-208 handleCancel resolve(\'\') 无程序化 cancel API）；cov drv:466 保留。2026-11-10 真机复验 PASS（pid 62423）：desktop 契约分支 cancel() 干净 resolve 34ms，文档行已 ✅ 归一',
+    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts（wrapManual 锚名 barcodeCancel）+ TR Barcode Cancel 按钮（invoke plugin:barcode-scanner|cancel；desktop=干净 resolve 契约 PASS，mobile=扫码中点按页面关闭）+ manual_tests.md §三十一新行（T1 双态披露，Plugin.ets handleCancel resolve(\'\') 无程序化 cancel API）；cov drv『barcode-scanner.cancel』 保留。2026-11-10 真机复验 PASS（pid 62423）：desktop 契约分支 cancel() 干净 resolve 34ms，文档行已 ✅ 归一',
   },
   {
     id: 'S6-124',
@@ -235,7 +235,7 @@ export const sowS6b: SowItem[] = [
     cov: ['driver: barcode-scanner.open_app_settings'],
     manual: ['§三十一|扫码 — 打开扫码设置页'],
     plan: { kind: 'manual', batch: 'C2' },
-    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts（wrapManual 锚名 barcodeOpenAppSettings）+ TR Barcode Open App Settings 按钮（invoke plugin:barcode-scanner|open_app_settings）+ manual_tests.md §三十一新行（T0，判据=系统设置页弹出）；Plugin.ets:129 + :382-402 UIAbilityContext startAbility 设置页；cov drv:469 保留。2026-11-10 真机复验 PASS（pid 62423）：desktop 双态 documented 形态——No matching ability is found + 系统"暂无可以打开方式"弹窗（文档行判据已按实测修订双态并 ✅ 归一）',
+    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts（wrapManual 锚名 barcodeOpenAppSettings）+ TR Barcode Open App Settings 按钮（invoke plugin:barcode-scanner|open_app_settings）+ manual_tests.md §三十一新行（T0，判据=系统设置页弹出）；Plugin.ets doOpenAppSettings（UIAbilityContext startAbility 打开设置页）；cov drv『barcode-scanner.open_app_settings』 保留。2026-11-10 真机复验 PASS（pid 62423）：desktop 双态 documented 形态——No matching ability is found + 系统"暂无可以打开方式"弹窗（文档行判据已按实测修订双态并 ✅ 归一）',
   },
 
   // ── 行 20 生物识别（plugin-biometric）──
@@ -246,7 +246,7 @@ export const sowS6b: SowItem[] = [
     name: '查询生物识别状态',
     std: ['plugin-biometric.status'],
     cov: ['driver: biometric.status'],
-    note: 'std ohos-mobile-plugins.ts:50 断言 isAvailable 为 boolean',
+    note: 'std mop『plugin-biometric.status』 断言 isAvailable 为 boolean',
   },
   {
     id: 'S6-126',
@@ -254,7 +254,7 @@ export const sowS6b: SowItem[] = [
     group: '生物识别',
     name: '拉起生物认证',
     manual: ['§三十一|生物认证 — 拉起系统认证框'],
-    note: 'manual :638 T0（双层修复后 08-29 mobile 真机 PASS：uiContext 注入 + authType 单类型）；按钮 TestRunner.svelte:3144/:4143',
+    note: 'manual §三十一『生物认证』T0（双层修复后 08-29 mobile 真机 PASS：uiContext 注入 + authType 单类型）；按钮 manualBiometricAuth',
   },
 
   // ── 行 21 定位（plugin-geolocation）──
@@ -265,7 +265,7 @@ export const sowS6b: SowItem[] = [
     name: '查询定位权限',
     std: ['plugin-geolocation.check_permissions'],
     cov: ['driver: geolocation.checkPermissions'],
-    note: 'std ohos-mobile-plugins.ts:93 断言 location/coarseLocation 为 string',
+    note: 'std mop『plugin-geolocation.check_permissions』 断言 location/coarseLocation 为 string',
   },
   {
     id: 'S6-128',
@@ -274,7 +274,7 @@ export const sowS6b: SowItem[] = [
     name: '请求定位权限',
     cov: ['side-replay: side.geolocation.requestPermissions'],
     manual: ['§三十二|请求权限 + 打开定位设置（按钮一）'],
-    note: 'manual :658 T1（requestPermissionsFromUser 永不 settle→四路兜底，08-31 复验 PASS）；按钮 TestRunner.svelte:2981/:4132',
+    note: 'manual §三十二『请求权限+打开定位设置（按钮一）』T1（requestPermissionsFromUser 永不 settle→四路兜底，08-31 复验 PASS）；按钮 manualGeolocationPermission',
   },
   {
     id: 'S6-129',
@@ -283,7 +283,7 @@ export const sowS6b: SowItem[] = [
     name: '获取当前位置',
     cov: ['driver: geolocation.getCurrentPosition.timeout', 'api-gap: geolocation.get_current_position'],
     manual: ['§三十一|定位 — 获取当前位置'],
-    note: 'manual :639 T1（08-27/08-29 双形态真机 PASS）；cov 为超时兜底形态',
+    note: 'manual §三十一『定位 — 获取当前位置』 T1（08-27/08-29 双形态真机 PASS）；cov 为超时兜底形态',
   },
   {
     id: 'S6-130',
@@ -292,7 +292,7 @@ export const sowS6b: SowItem[] = [
     name: '监听位置变化',
     cov: ['side-replay: side.geolocation.watchPosition.short', 'api-gap: geolocation.watch_position'],
     manual: ['§三十二|Watch Position 位置流回传（按钮二）'],
-    note: 'manual :659 T1（emit/Channel 端到端，08-31 复验 PASS）；按钮 TestRunner.svelte:3006/:4134',
+    note: 'manual §三十二『Watch Position 位置流回传（按钮二）』T1（emit/Channel 端到端，08-31 复验 PASS）；按钮 manualGeolocationWatch',
   },
   {
     id: 'S6-131',
@@ -301,7 +301,7 @@ export const sowS6b: SowItem[] = [
     name: '清除定位监听',
     cov: ['driver: geolocation.clearWatch.bogus', 'api-gap: geolocation.watch_position'],
     manual: ['§三十二|Watch Position 位置流回传（按钮二）'],
-    note: 'clearWatch 为 §三十二按钮二判据④子判据（clearWatch 后不再有回调）；api-gap watch_position 注册后即 clearWatch；另有 TestRunner.svelte:3039/:4135 Watch x2 + interleaved clear 按钮',
+    note: 'clearWatch 为 §三十二按钮二判据④子判据（clearWatch 后不再有回调）；api-gap watch_position 注册后即 clearWatch；另有 manualGeolocationWatchMulti（Watch x2 + interleaved clear）按钮',
   },
   {
     id: 'S6-132',
@@ -310,7 +310,7 @@ export const sowS6b: SowItem[] = [
     name: '打开定位设置',
     cov: ['api-gap: geolocation.open_location_settings'],
     manual: ['§三十二|请求权限 + 打开定位设置（按钮一）'],
-    note: 'manual :658 判据②跳转 location_manager_settings（08-31 复验 PASS）',
+    note: 'manual §三十二『请求权限 + 打开定位设置（按钮一）』 判据②跳转 location_manager_settings（08-31 复验 PASS）',
   },
   {
     id: 'S6-133',
@@ -319,7 +319,7 @@ export const sowS6b: SowItem[] = [
     name: '回传位置更新',
     cov: ['side-replay: side.geolocation.watchPosition.short'],
     manual: ['§三十二|Watch Position 位置流回传（按钮二）'],
-    note: 'manual :659 判据②③位置 fix 回调计数递增 + emit 端到端链路验证通过',
+    note: 'manual §三十二『Watch Position 位置流回传（按钮二）』 判据②③位置 fix 回调计数递增 + emit 端到端链路验证通过',
   },
 
   // ── 行 22 进程与命令（plugin-process / plugin-shell）──
@@ -331,7 +331,7 @@ export const sowS6b: SowItem[] = [
     std: ['@tauri-apps/plugin-process.relaunch'],
     manual: ['§三十九|relaunch — 进程冷重启'],
     plan: { kind: 'manual', batch: 'B' },
-    note: 'B 批已补文档行（manual_tests.md 新 §三十九，2026-11-10）：std 空 fn 占位 plugins.ts:719-722（category manual，runner 恒 skip）；按钮 TR:2008-2016 manualRelaunch 真实现（promise 不 resolve/2s 内重启），wrapManual 锚名已改为与 std 占位逐字一致；§九 danger-mode restart 验的是 core request_restart 非 relaunch。2026-11-10 真机复验 PASS（3QC0124C11000038）：pid 6912→11964 冷重启、重启后 TestRunner 可重入；文档行已 ✅ 归一',
+    note: 'B 批已补文档行（manual_tests.md 新 §三十九，2026-11-10）：std 空 fn 占位 plugins『@tauri-apps/plugin-process.relaunch』（category manual，runner 恒 skip）；按钮 manualRelaunch 真实现（promise 不 resolve/2s 内重启），wrapManual 锚名已改为与 std 占位逐字一致；§九 danger-mode restart 验的是 core request_restart 非 relaunch。2026-11-10 真机复验 PASS（3QC0124C11000038）：pid 6912→11964 冷重启、重启后 TestRunner 可重入；文档行已 ✅ 归一',
   },
   {
     id: 'S6-135',
@@ -343,7 +343,7 @@ export const sowS6b: SowItem[] = [
       'shell spawn + stdin_write + kill（交互式子进程全生命周期）',
     ],
     cov: ['driver: shell.Command.create'],
-    note: 'risk-supplement.ts:75-118 两用例均 Command.create(\'sh\',…) 起；skipOnMobile=mobile 沙箱拒 exec，2in1 desktop 实跑（BLOCK2 item 11 翻转 ✅）',
+    note: 'risk『shell execute: sh -c echo（子进程执行 + stdout + 退出码）』/『shell spawn + stdin_write + kill（交互式子进程全生命周期）』 两用例均 Command.create(\'sh\',…) 起；skipOnMobile=mobile 沙箱拒 exec，2in1 desktop 实跑（BLOCK2 item 11 翻转 ✅）',
   },
   {
     id: 'S6-136',
@@ -352,7 +352,7 @@ export const sowS6b: SowItem[] = [
     name: '运行Sidecar',
     std: ['@tauri-apps/plugin-shell.sidecar (manual — external binary)'],
     plan: { kind: 'excluded', batch: 'B', reason: 'externalBin 结构性前置 + OHOS 沙箱不可 exec 任意二进制（孤儿锚点经注册表落名分）' },
-    note: 'ohos-gap.ts:379-385 console.log 空壳占位（category manual 恒 skip）；结构性前置 externalBin 外部二进制未满足；cov/manual 零命中（BLOCK2 item 12 维持 ⚠️）；:377/:383 引用 manual §三十一为悬空引用',
+    note: 'ohos-gap『@tauri-apps/plugin-shell.sidecar (manual — external binary)』 console.log 空壳占位（category manual 恒 skip）；结构性前置 externalBin 外部二进制未满足；cov/manual 零命中（BLOCK2 item 12 维持 ⚠️）；ohos-gap『shell sidecar (manual)』/『shell.Command.spawn (manual)』两占位引用 manual §三十一为悬空引用',
   },
   {
     id: 'S6-137',
@@ -363,7 +363,7 @@ export const sowS6b: SowItem[] = [
       'shell spawn + stdin_write + kill（交互式子进程全生命周期）',
       '@tauri-apps/plugin-shell.Command.spawn (manual — external binary)',
     ],
-    note: 'risk-supplement.ts:93-118 Command.spawn+pid/stdin/stdout/close 全断言；ohos-gap.ts:387-393 manual 占位（OHOS 沙箱不能 exec 任意二进制）经注册表落名分（P0-3 孤儿消解 2026-11-10）——desktop 实跑臂=risk-supplement，mobile/沙箱形态=占位锚，形态差异表述',
+    note: 'risk『shell spawn + stdin_write + kill（交互式子进程全生命周期）』 Command.spawn+pid/stdin/stdout/close 全断言；ohos-gap『@tauri-apps/plugin-shell.Command.spawn (manual — external binary)』 manual 占位（OHOS 沙箱不能 exec 任意二进制）经注册表落名分（P0-3 孤儿消解 2026-11-10）——desktop 实跑臂=risk-supplement，mobile/沙箱形态=占位锚，形态差异表述',
   },
   {
     id: 'S6-138',
@@ -374,7 +374,7 @@ export const sowS6b: SowItem[] = [
     manual: ['§四十|shell.open — 打开帮助'],
     cov: ['side-replay: side.shell.open.help'],
     plan: { kind: 'manual', batch: 'C2' },
-    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts:777（wrapManual 锚名逐字一致）+ TR shell.open(\'help\') 按钮（动态 import @tauri-apps/plugin-shell）+ manual_tests.md 新 §四十（blockquote 存 std 占位/cov side-replay/risk-supplement https 形态归属）+ T0 行（打开或契约明确拒绝皆 PASS）；risk-supplement.ts:127 https 形态维持原判。2026-11-10 真机复验 PASS（pid 62423）：契约明确拒绝分支（plugin-shell open scope regex 白名单拒非 URL scheme），文档行已 ✅ 归一',
+    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins『@tauri-apps/plugin-shell.open』（wrapManual 锚名逐字一致）+ TR shell.open(\'help\') 按钮（动态 import @tauri-apps/plugin-shell）+ manual_tests.md 新 §四十（blockquote 存 std 占位/cov side-replay/risk-supplement https 形态归属）+ T0 行（打开或契约明确拒绝皆 PASS）；risk『shell.open URL 经 OHOS url 桥接 resolve（#207 修复回归）』 https 形态维持原判。2026-11-10 真机复验 PASS（pid 62423）：契约明确拒绝分支（plugin-shell open scope regex 白名单拒非 URL scheme），文档行已 ✅ 归一',
   },
   {
     id: 'S6-139',
@@ -382,7 +382,7 @@ export const sowS6b: SowItem[] = [
     group: '进程与命令',
     name: '打开外部链接',
     std: ['shell.open URL 经 OHOS url 桥接 resolve（#207 修复回归）'],
-    note: 'risk-supplement.ts:127-133 side-effect（https://tauri.app/ 经 OHOS url 桥接 resolve 即通过）；plugins.ts:777 占位不变；manual 无 shell 行',
+    note: 'risk『shell.open URL 经 OHOS url 桥接 resolve（#207 修复回归）』 side-effect（https://tauri.app/ 经 OHOS url 桥接 resolve 即通过）；plugins『@tauri-apps/plugin-shell.open』 占位不变；manual 无 shell 行',
   },
 
   // ── 行 23 打开与定位（plugin-opener / plugin-positioner）──
@@ -393,7 +393,7 @@ export const sowS6b: SowItem[] = [
     name: '打开本地路径',
     manual: ['§二十二|Opener openPath — 打开文件'],
     cov: ['driver: opener.open_path.nonexistent'],
-    note: 'manual :461 T0（08-31 复验 PASS：openPath appCacheDir 文件→AppSelector）；cov 为不存在路径错误分支',
+    note: 'manual §二十二『Opener openPath — 打开文件』 T0（08-31 复验 PASS：openPath appCacheDir 文件→AppSelector）；cov 为不存在路径错误分支',
   },
   {
     id: 'S6-141',
@@ -435,7 +435,7 @@ export const sowS6b: SowItem[] = [
       '§二十二|Opener revealItemInDir — 沙箱路径返回 documented 错误',
     ],
     cov: ['driver: opener.revealItemInDir.nonexistent'],
-    note: 'manual :463 T0（reveal 公共目录→FM 打开父目录，Want parameters.fileUri+external_storage_uuid 修复后 PASS）+:462 T0（沙箱路径 FM 拒开=平台限制 documented error 负向形态）',
+    note: 'manual §二十二『Opener revealItemInDir — 公共目录打开 FM』 T0（reveal 公共目录→FM 打开父目录，Want parameters.fileUri+external_storage_uuid 修复后 PASS）+『Opener revealItemInDir — 沙箱路径返回 documented 错误』 T0（沙箱路径 FM 拒开=平台限制 documented error 负向形态）',
   },
   {
     id: 'S6-145',
@@ -444,7 +444,7 @@ export const sowS6b: SowItem[] = [
     name: '定位窗口',
     std: ['@tauri-apps/plugin-positioner.moveWindow (smoke)'],
     cov: ['driver: positioner.moveWindow'],
-    note: '「定位」侧=plugin-positioner（moveWindow TopLeft/Center smoke，plugins.ts:1544-1556 side-effect）；非 opener revealItemInDir（该项归 S6-144）',
+    note: '「定位」侧=plugin-positioner（moveWindow TopLeft/Center smoke，plugins『@tauri-apps/plugin-positioner.moveWindow (smoke)』 side-effect）；非 opener revealItemInDir（该项归 S6-144）',
   },
 
   // ── 行 24 CLI（plugin-cli）──
@@ -455,7 +455,7 @@ export const sowS6b: SowItem[] = [
     name: '读取CLI参数',
     std: ['@tauri-apps/plugin-cli.getMatches'],
     cov: ['driver: cli.getMatches'],
-    note: 'std plugins.ts:1526-1528 断言 matches 对象/args/subcommand 形态',
+    note: 'std plugins『@tauri-apps/plugin-cli.getMatches』 断言 matches 对象/args/subcommand 形态',
   },
 
   // ── 行 25 更新（plugin-updater）──
@@ -466,7 +466,7 @@ export const sowS6b: SowItem[] = [
     name: '检查应用更新',
     cov: ['driver: updater.check', 'fault: updater.check.error'],
     manual: ['§三十|updater.check — AppGallery 更新检查'],
-    note: 'manual :601 T1（09-08 断言收紧：无更新场景 check() 必须 Ok(None)，napi Option<String> 派生缺陷修复后复验 PASS）；std ohos-gap.ts:399-411 manual 占位（check() 拒绝/None 仅 console 记录）',
+    note: 'manual §三十『updater.check』行 T1（09-08 断言收紧：无更新场景 check() 必须 Ok(None)，napi Option<String> 派生缺陷修复后复验 PASS）；std ohos-gap『@tauri-apps/plugin-updater.check (manual — AppGallery)』 manual 占位（check() 拒绝/None 仅 console 记录）',
   },
   {
     id: 'S6-148',
@@ -474,7 +474,7 @@ export const sowS6b: SowItem[] = [
     group: '更新',
     name: '检查市场更新',
     std: ['@tauri-apps/plugin-updater.checkAppGalleryUpdate'],
-    note: 'std plugins.ts:929-952 auto：非 null 时断言 available/currentVersion/version 形态；null=无更新即通过（AppGallery 侧降级）',
+    note: 'std plugins『@tauri-apps/plugin-updater.checkAppGalleryUpdate』 auto：非 null 时断言 available/currentVersion/version 形态；null=无更新即通过（AppGallery 侧降级）',
   },
   {
     id: 'S6-149',
@@ -485,9 +485,9 @@ export const sowS6b: SowItem[] = [
     plan: {
       kind: 'excluded',
       batch: 'B',
-      reason: 'OHOS 平台契约：updater/src/lib.rs:269-283 有意不注册（AppGallery 承担更新流，对齐上游 android/ios）',
+      reason: 'OHOS 平台契约：updater/src/lib.rs invoke_handler 桌面臂有意不注册（AppGallery 承担更新流，对齐上游 android/ios）',
     },
-    note: 'cov drv:1017 盲调（OHOS 上 check 即拒=错误分支）；manual_tests.md §三十无 download_and_install 行（仅 updater.check :601）；TestRunner.svelte:2019-2045/:3941 按钮在 OHOS 上 check() 必拒（仅记录形态）',
+    note: 'cov side『side.updater.download_and_install』 盲调（OHOS 上 check 即拒=错误分支）；manual_tests.md §三十无 download_and_install 行（仅 §三十 updater.check 行）；TR manualDownloadAndInstall 按钮（内含 check()）在 OHOS 上 check() 必拒（仅记录形态）',
   },
   {
     id: 'S6-150',
@@ -497,7 +497,7 @@ export const sowS6b: SowItem[] = [
     std: ['@tauri-apps/plugin-updater.showAppGalleryUpdateDialog'],
     manual: ['§三十|showAppGalleryUpdateDialog — AppGallery 更新对话框'],
     plan: { kind: 'manual', batch: 'B' },
-    note: 'B 批已补按钮+文档行（2026-11-10）：TR manualShowAppGalleryUpdateDialog（wrapManual 锚名=std 占位逐字一致，Process & Updater 区）+ manual_tests.md §三十 追加行（T1）；std 空 fn 占位 plugins.ts:954-960（category manual 恒 skip）；Rust 命令已注册 lib.rs:289 show_app_gallery_update_dialog。2026-11-10 真机复验 PASS（按契约拒绝分支，用户拍板；3QC0124C11000038，pid 11964）：JS→Rust 命令→桥 action ohos.updater/downloadAndInstall→ets updateManager.showUpdateDialog 全链实证，返回 SHOW_DIALOG_FAILURE(1)（SDK 枚举仅 SUCCESS=0/FAILURE=1 无细分因），reject 干净回传；未弹对话框成因=dev 签名未上架 AppGallery（旁证 check 恒 Ok(None)）；判据两分支化+文档行已 ✅ 归一（对齐 #237 诚实契约先例）',
+    note: 'B 批已补按钮+文档行（2026-11-10）：TR manualShowAppGalleryUpdateDialog（wrapManual 锚名=std 占位逐字一致，Process & Updater 区）+ manual_tests.md §三十 追加行（T1）；std 空 fn 占位 plugins『@tauri-apps/plugin-updater.showAppGalleryUpdateDialog』（category manual 恒 skip）；Rust 命令已注册 examples/api lib.rs show_app_gallery_update_dialog show_app_gallery_update_dialog。2026-11-10 真机复验 PASS（按契约拒绝分支，用户拍板；3QC0124C11000038，pid 11964）：JS→Rust 命令→桥 action ohos.updater/downloadAndInstall→ets updateManager.showUpdateDialog 全链实证，返回 SHOW_DIALOG_FAILURE(1)（SDK 枚举仅 SUCCESS=0/FAILURE=1 无细分因），reject 干净回传；未弹对话框成因=dev 签名未上架 AppGallery（旁证 check 恒 Ok(None)）；判据两分支化+文档行已 ✅ 归一（对齐 #237 诚实契约先例）',
   },
 
   // ── 行 26 错误追踪（tauri-plugin-sentry）──
@@ -508,7 +508,7 @@ export const sowS6b: SowItem[] = [
     name: '上报Sentry面包屑',
     std: ['tauri-plugin-sentry.breadcrumb'],
     cov: ['driver: sentry.breadcrumb'],
-    note: 'std plugins.ts:993-1000 invoke plugin:sentry|breadcrumb（auto）',
+    note: 'std plugins『tauri-plugin-sentry.breadcrumb』 invoke plugin:sentry|breadcrumb（auto）',
   },
   {
     id: 'S6-152',
@@ -517,7 +517,7 @@ export const sowS6b: SowItem[] = [
     name: '上报Sentry信封',
     std: ['tauri-plugin-sentry.envelope'],
     cov: ['driver: sentry.envelope'],
-    note: 'std plugins.ts:1077-1087 构造 envelope JSON 三段并 invoke plugin:sentry|envelope（auto）',
+    note: 'std plugins『tauri-plugin-sentry.envelope』 构造 envelope JSON 三段并 invoke plugin:sentry|envelope（auto）',
   },
   {
     id: 'S6-153',
@@ -525,7 +525,7 @@ export const sowS6b: SowItem[] = [
     group: '错误追踪',
     name: '上报Rust面包屑',
     std: ['tauri-plugin-sentry.rust_breadcrumb'],
-    note: 'std plugins.ts:1155-1165 invoke sentry_test_breadcrumb 命令（Rust 侧 breadcrumb，auto）',
+    note: 'std plugins『tauri-plugin-sentry.rust_breadcrumb』 invoke sentry_test_breadcrumb 命令（Rust 侧 breadcrumb，auto）',
   },
   {
     id: 'S6-154',
@@ -534,7 +534,7 @@ export const sowS6b: SowItem[] = [
     name: '测试Sentry面包屑',
     std: ['tauri-plugin-sentry.rust_breadcrumb'],
     cov: ['driver: cmd.sentry_test_breadcrumb'],
-    note: 'std rust_breadcrumb（S6-153）与 cov driverCase 走同一 sentry_test_breadcrumb 命令（drv:283），同一证据承载两条 SOW 短语',
+    note: 'std rust_breadcrumb（S6-153）与 cov driverCase 走同一 sentry_test_breadcrumb 命令（drv『cmd.sentry_test_breadcrumb』），同一证据承载两条 SOW 短语',
   },
   {
     id: 'S6-155',
@@ -545,7 +545,7 @@ export const sowS6b: SowItem[] = [
     cov: ['driver: cmd.sentry_test_panic'],
     manual: ['§十五|Rust Panic Capture — Rust panic 导致 app 崩溃', '§十五|Rust Panic Capture — release 形态 dormant 契约'],
     plan: { kind: 'manual', batch: 'C2' },
-    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts（wrapManual 锚名 sentryRustPanic）+ manual_tests.md §十五追加 release dormant 行（T1：release 包点按 command not found=dormant PASS 且不崩溃；既有 debug 崩溃行 L359 不动，新行备注承载 2026-08-31「无门控」过时口径的勘误）；TR:3365 处注释同步改为 dormant 契约表述；门控实证 cmd.rs:1970 #[cfg(debug_assertions)]',
+    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts（wrapManual 锚名 sentryRustPanic）+ manual_tests.md §十五追加 release dormant 行（T1：release 包点按 command not found=dormant PASS 且不崩溃；既有 debug 崩溃行 L359 不动，新行备注承载 2026-08-31「无门控」过时口径的勘误）；TR『sentryRustPanic』按钮处注释同步改为 dormant 契约表述；门控实证 cmd.rs sentry_test_panic 的 #[cfg(debug_assertions)]',
   },
   {
     id: 'S6-156',
@@ -553,7 +553,7 @@ export const sowS6b: SowItem[] = [
     group: '错误追踪',
     name: '捕获JS异常',
     manual: ['§十五|JS Error Capture — WebView JS 异常捕获'],
-    note: 'manual :358 T0（08-31 复验 PASS：ARKWEB-CONSOLE Caught error + sentryJsError Completed；js_init_script 注入验证）',
+    note: 'manual §十五『JS Error Capture — WebView JS 异常捕获』 T0（08-31 复验 PASS：ARKWEB-CONSOLE Caught error + sentryJsError Completed；js_init_script 注入验证）',
   },
   {
     id: 'S6-157',
@@ -561,6 +561,6 @@ export const sowS6b: SowItem[] = [
     group: '错误追踪',
     name: '捕获Rust崩溃',
     manual: ['§十五|Rust Panic Capture — Rust panic 导致 app 崩溃'],
-    note: 'manual :359 T1（cppcrash SIGABRT + libapi_lib.so 顶帧 + panic.log）；该行 08-31 备注「无 debug 门控」已过时（cmd.rs:1970 已加门控），命令即 sentry_test_panic',
+    note: 'manual §十五『Rust Panic Capture — Rust panic 导致 app 崩溃』 T1（cppcrash SIGABRT + libapi_lib.so 顶帧 + panic.log）；该行 08-31 备注「无 debug 门控」已过时（cmd.rs sentry_test_panic 已加 #[cfg(debug_assertions)] 门控），命令即 sentry_test_panic',
   },
 ];

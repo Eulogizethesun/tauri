@@ -172,7 +172,9 @@ Android 有 3 个字段，OHOS 只有 2 个。`minSdkVersion` 和 `autoIncrement
 
 #### 4.2.4 requestPermissions 配置与权限体系正交性（issue #220）
 
-`bundle.openHarmony.requestPermissions` 配置 entry 模块 `module.json5` 的 `requestPermissions` 列表：每项为裸权限名（system_grant，如 `"ohos.permission.INTERNET"`）或对象（user_grant，含 `name`/`reason`/`usedScene{abilities,when}`，仿模板 PRINT 形态）；任一 `name` 必须以 `ohos.permission.` 开头（写入时 fail-fast 并报出该值）。**配置存在时整体替换模板基线**（删权限即配置应用的真实全集），缺省时基线不动（对齐 `deviceTypes` 先例）；init 渲染模板、build 改写既有工程，两条路径同一语义。
+`bundle.openHarmony.requestPermissions` 是 **per-form 对象**（`{"mobile": [...], "desktop": [...]}`），分别配置 `entry_mobile` / `entry_desktop` 两个 entry 模块 `module.json5` 的 `requestPermissions` 列表：可以**只配置其中一个 form**（例如只写 `"mobile"`），**未配置的 form 保留其模板基线不动**——两形态基线本就不同（mobile 5 项 / desktop 8 项），这正是按 form 拆分的原因；与 `deviceTypes` 不同，`deviceTypes` 两个键都必填，这里的两个键都是可选的。列表每项为裸权限名（system_grant，如 `"ohos.permission.INTERNET"`）或对象（user_grant，含 `name`/`reason`/`usedScene{abilities,when}`，仿模板 PRINT 形态）；任一 `name` 必须以 `ohos.permission.` 开头（写入时 fail-fast 并报出该值）。
+
+**每个被配置的 form 整体替换该 form 的模板基线**（删权限即该 form 配置后的真实全集；手工改已配置 form 的 `module.json5` 块会在下次 build 被静默还原，请把权限写进配置）。**删除配置不恢复基线**——是 no-op：最后一次写入的块留在工程里，不是 reset；空数组则显式删除该 form 的整个权限块（连 `INTERNET` 一起删）。**旧的单一数组写法**（`requestPermissions: [...]` 不分 form）会被反序列化拒绝，错误信息会提示改为 per-form、选它适用的 form。init 渲染模板、build 改写既有工程，两条路径同一语义；持久操作指引见脚手架 README（`crates/tauri-cli/templates/mobile/open-harmony/README.md`，随 `tauri ohos init` 进入项目）。
 
 **正交性**：这些是 OpenHarmony **OS manifest 权限**（决定能否调用系统能力），与 Tauri 的 ACL/capabilities 权限（决定 webview 能否访问 Tauri 命令/插件 IPC）是两套独立体系，互不派生；运行时 OS 权限查询属插件范畴（见 plugins-workspace PR #15）。
 

@@ -3333,6 +3333,7 @@ pub struct OpenHarmonyConfig {
 /// impl — the `Option` at the field site maps it to `None`.
 #[derive(Debug, PartialEq, Eq, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
 #[skip_serializing_none]
 pub struct OpenHarmonyRequestPermissions {
   /// The list written into `entry_mobile`'s module.json5, replacing the

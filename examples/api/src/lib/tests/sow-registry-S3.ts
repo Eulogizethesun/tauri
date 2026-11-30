@@ -18,7 +18,7 @@ export const sowS3: SowItem[] = [
     group: '应用信息与主题',
     name: '查询OHOS版本',
     std: ['@tauri-apps/ohos.versionInfo'],
-    note: 'Rust 侧 cmd.rs:612 get_ohos_version_info、lib.rs:988 注册',
+    note: 'Rust 侧 cmd.rs get_ohos_version_info、examples/api lib.rs 注册',
   },
   {
     id: 'S3-003',
@@ -68,7 +68,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/app.defaultWindowIcon'],
     cov: ['driver: app.defaultWindowIcon'],
     plan: { kind: 'auto', batch: 'C1b' },
-    note: 'C1b 已平移（2026-11-10）：null-or-Image 合同双臂（null=未配置即合法；Image 则 rid>0+size 正数）。间接用法保留：manual_tests.md:91 §二 Menu「Create menu with Image icon」(T1) 用 defaultWindowIcon() 造菜单图标',
+    note: 'C1b 已平移（2026-11-10）：null-or-Image 合同双臂（null=未配置即合法；Image 则 rid>0+size 正数）。间接用法保留：manual §二 Menu「Create menu with Image icon」(T1) 用 defaultWindowIcon() 造菜单图标',
   },
   {
     id: 'S3-008',
@@ -78,7 +78,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/app.supportsMultipleWindows'],
     cov: ['driver: app.supportsMultipleWindows', 'driver: win.getAllWindows'],
     plan: { kind: 'auto', batch: 'C1b' },
-    note: 'C1b 已平移（2026-11-10）：断 boolean 且 ===true（套件 float 子窗/多窗用例依赖真多窗，false 意味多窗族失真）。manual_tests.md:317 §十四「Predefined Multi-Window」是预定义菜单多窗操作（14 例），非查询 API 本体',
+    note: 'C1b 已平移（2026-11-10）：断 boolean 且 ===true（套件 float 子窗/多窗用例依赖真多窗，false 意味多窗族失真）。manual §十四「Predefined Multi-Window」是预定义菜单多窗操作（14 例），非查询 API 本体',
   },
   {
     id: 'S3-009',
@@ -109,7 +109,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/app.hide+show (app-level, non-macOS no-op contract)'],
     cov: ['api-gap: app.hide+show'],
     plan: { kind: 'auto', batch: 'C1b' },
-    note: 'C1b 已落地（2026-11-10）：源码实证应用级 app_hide/app_show 被 cfg(target_os="macos") 门住（plugin.rs:41-47），非 macOS 全 no-op 返回 Ok——与窗口级 hide 的 #237 契约拒绝是不同路径。断言=干净 resolve+主窗可见性不翻（no-op 实证）；计划稿「poll isVisible false→true」按源码必败，改为 no-op 契约断言',
+    note: 'C1b 已落地（2026-11-10）：源码实证应用级 app_hide/app_show 被 cfg(target_os="macos") 门住（plugin.rs app_hide/app_show 门），非 macOS 全 no-op 返回 Ok——与窗口级 hide 的 #237 契约拒绝是不同路径。断言=干净 resolve+主窗可见性不翻（no-op 实证）；计划稿「poll isVisible false→true」按源码必败，改为 no-op 契约断言',
   },
   {
     id: 'S3-012',
@@ -120,10 +120,10 @@ export const sowS3: SowItem[] = [
     cov: ['api-gap: app.set_dock_visibility'],
     contract: 'reject', // 1127 诚实分档：判据=契约性 no-op 干净 resolve（见 note）
     plan: { kind: 'auto', batch: 'C1b' },
-    note: 'C1b 转性落地（2026-11-10）：计划稿列 manual（判据 dock 图标消失/恢复），源码实证 set_dock_visibility 在非 macOS 全为 no-op 返回 Ok（plugin.rs:108-110），OHOS 无 macOS 式 Dock、manual 判据定义性不可验——转 auto 契约断言（#237 诚实契约先例）：双向调用干净 resolve 即链路验证',
+    note: 'C1b 转性落地（2026-11-10）：计划稿列 manual（判据 dock 图标消失/恢复），源码实证 set_dock_visibility 在非 macOS 全为 no-op 返回 Ok（plugin.rs set_dock_visibility 非 macOS no-op 返回 Ok），OHOS 无 macOS 式 Dock、manual 判据定义性不可验——转 auto 契约断言（#237 诚实契约先例）：双向调用干净 resolve 即链路验证',
   },
 
-  // ── 运行事件（10 条：10✅；Rust 侧 lib.rs:1020-1084 全部 push 进 tracked list）──
+  // ── 运行事件（10 条：10✅；Rust 侧 lib.rs app.run 事件 tracker 全部 push 进 tracked list）──
   {
     id: 'S3-013',
     section: '三',
@@ -199,7 +199,7 @@ export const sowS3: SowItem[] = [
       'ut_pending_close_drain_confirms_removal',
     ],
     manual: ['§九|ExitRequested 防重复触发', '§九|In-flight Close Drain — 子窗 ✕ 关闭排水'],
-    note: 'std 自动层=ExitRequested veto 门 + Destroyed 零增量断言（zombie-close.ts:91）+ 子窗排水 loopback 臂（ut_pending，2026-11-04 曾以 uinput 实机驱动）；文档层统计 ExitRequested 恰一次——P0-3 孤儿 ut_pending 经 §九 排水行回流落名分（2026-11-10，进程级/子窗排水级两行分立）。同日第 5 轮真机归一：两窗各恰一条 CloseRequested/destroy_window/Destroyed、第二窗快速连点不产生第二条链 → §九 排水行 ✅',
+    note: 'std 自动层=ExitRequested veto 门 + Destroyed 零增量断言（zomb『ut_main_window_close_prevented_keeps_accounting』）+ 子窗排水 loopback 臂（ut_pending，2026-11-04 曾以 uinput 实机驱动）；文档层统计 ExitRequested 恰一次——P0-3 孤儿 ut_pending 经 §九 排水行回流落名分（2026-11-10，进程级/子窗排水级两行分立）。同日第 5 轮真机归一：两窗各恰一条 CloseRequested/destroy_window/Destroyed、第二窗快速连点不产生第二条链 → §九 排水行 ✅',
   },
   {
     id: 'S3-022',
@@ -375,7 +375,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/path.basename'],
     cov: ['api-gap: path.basename'],
     plan: { kind: 'auto', batch: 'C1a' },
-    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 api-gap:83 同源（basename===c.txt）',
+    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 gap『path.basename』 同源（basename===c.txt）',
   },
   {
     id: 'S3-042',
@@ -385,7 +385,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/path.dirname'],
     cov: ['api-gap: path.dirname'],
     plan: { kind: 'auto', batch: 'C1a' },
-    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 api-gap:87 同源（dirname===/a/b）',
+    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 gap『path.dirname』 同源（dirname===/a/b）',
   },
   {
     id: 'S3-043',
@@ -395,7 +395,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/path.extname'],
     cov: ['api-gap: path.extname'],
     plan: { kind: 'auto', batch: 'C1a' },
-    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 api-gap:91 同源（Rust 语义 "txt" 无前导点，注释同源）',
+    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 gap『path.extname』 同源（Rust 语义 "txt" 无前导点，注释同源）',
   },
   {
     id: 'S3-044',
@@ -405,7 +405,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/path.isAbsolute'],
     cov: ['api-gap: path.isAbsolute'],
     plan: { kind: 'auto', batch: 'C1a' },
-    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 api-gap:96 同源（/a true + a false 双臂）',
+    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 gap『path.isAbsolute』 同源（/a true + a false 双臂）',
   },
   {
     id: 'S3-045',
@@ -415,7 +415,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/path.normalize'],
     cov: ['api-gap: path.normalize'],
     plan: { kind: 'auto', batch: 'C1a' },
-    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 api-gap:100 同源（/a/./b/../c→/a/c）',
+    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 gap『path.normalize』 同源（/a/./b/../c→/a/c）',
   },
   {
     id: 'S3-046',
@@ -425,7 +425,7 @@ export const sowS3: SowItem[] = [
     std: ['@tauri-apps/api/path.resolve'],
     cov: ['api-gap: path.resolve'],
     plan: { kind: 'auto', batch: 'C1a' },
-    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 api-gap:104 同源（resolve 结果 isAbsolute 复断）',
+    note: 'C1a 已平移（2026-11-10）：core.ts 新 std 条目，断言与 gap『path.resolve』 同源（resolve 结果 isAbsolute 复断）',
   },
   {
     id: 'S3-047',
@@ -562,7 +562,7 @@ export const sowS3: SowItem[] = [
     cov: ['driver: path.runtimeDir'],
     contract: 'reject', // 1127 诚实分档：判据=定义性缺席的必然干净拒绝（见 note）
     plan: { kind: 'auto', batch: 'C1b' },
-    note: 'C1b 已落地（2026-11-10）：BaseDirectory::Runtime 被 cfg(not(android), not(ohos)) 摘除（path/mod.rs:175，上游 Android 同款定义性缺席）——断「必然干净拒绝」探针（resolve=枚举泄漏才 FAIL）；cov 层 driver 盲调经 blind() 吞拒绝，不构成证据',
+    note: 'C1b 已落地（2026-11-10）：BaseDirectory::Runtime 被 cfg(not(android), not(ohos)) 摘除（path/mod.rs BaseDirectory::Runtime cfg 摘除，上游 Android 同款定义性缺席）——断「必然干净拒绝」探针（resolve=枚举泄漏才 FAIL）；cov 层 driver 盲调经 blind() 吞拒绝，不构成证据',
   },
   {
     id: 'S3-061',

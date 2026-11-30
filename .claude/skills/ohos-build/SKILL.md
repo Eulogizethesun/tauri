@@ -326,6 +326,33 @@ cp ${PROJECT_ROOT}/tauri/.claude/skills/ohos-build/templates/testtrayability/Tes
 - `LOCATION`/`CAMERA` 等敏感权限的 `reason` 引用的字符串资源（`reason_print`/`reason_location`/`reason_camera`）需在 `entry_*/src/main/resources/base/element/string.json` 中定义，否则 ACL 校验报错
 - 长期方案：把这 5 个权限写进 `crates/tauri-cli/templates/mobile/open-harmony/entry_*/src/main/module.json5`，让它们随 PR 上游、init 后自动生成（当前它们只在本地 gen 产物，不会随 PR 提交）
 
+### ⑤ AppScope 字体缩放跟随系统（fontSizeScale:followSystem）
+
+`tauri ohos init` 重新生成的 `AppScope/` **不含任何字体缩放声明**——模板 `app.json5` 没有 `configuration` 键，`resources/` 下没有 `profile/` 目录。缺失后果：app **忽略系统字体大小设置（fontScale 恒 1）**，scale 链整体哑火（`onConfigurationUpdate` 不带 `font_size_scale`、tauri `scale-change` 事件不触发、§36.10 Watch ScaleChanged 恒 0 事件）。需手动补两处：
+
+1. `gen/ohos/AppScope/app.json5` 的 `app` 对象内加一行（引用 profile）：
+
+```json5
+{
+  "app": {
+    // ... 其他键保持不变 ...
+    "configuration": "$profile:configuration"
+  }
+}
+```
+
+2. 新建 `gen/ohos/AppScope/resources/base/profile/configuration.json`（`profile/` 目录 init 后不存在，须先创建）：
+
+```json
+{
+  "configuration": {
+    "fontSizeScale": "followSystem"
+  }
+}
+```
+
+> **⚠️ 改 AppScope 后必须卸载重装才生效**：AppScope 配置在**覆盖安装时不应用**——改完须 `hdc shell "bm uninstall -n com.tauri.api"`（或设备上手动卸载）再重新构建安装。实证（1110 轮 7）：只改配置覆盖装 → `UpdateConfiguration` 的 `fontSizeScale` 不到达；卸载重装 → `font_size_scale=0.85` 到达、`onConfigurationUpdate` 逐实例触发，scale 事件链全通。
+
 ## 关键注意事项
 
 1. **env.sh 必须先 source** — 设置 OHOS linker/CC/JAVA_HOME，否则 Rust 编译报 `cc not found`

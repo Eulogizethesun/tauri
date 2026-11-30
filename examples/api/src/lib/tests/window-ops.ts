@@ -1,4 +1,4 @@
-import { skip, skipOnMobile, ohosSdkApiVersion, type TestCase } from '../test-runner';
+import { skip, skipOnMobile, skipUnlessOhos, ohosSdkApiVersion, type TestCase } from '../test-runner';
 import { getCurrentWindow, currentMonitor, Window } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -163,6 +163,11 @@ export const windowOpsTests: TestCase[] = [
     // walks past the runner's 5s default. Same for the racy-attrs repro below.
     timeout: 10000,
     async fn() {
+      // The create_ui_ability_window command is #[cfg(target_env = "ohos")]
+      // in cmd.rs — on Windows/Linux/macOS it is not registered and the
+      // invoke would reject (review tauri#262 T262R-11: Run All must stay
+      // green off OHOS).
+      await skipUnlessOhos('create_ui_ability_window is an OHOS-only command (not registered off OHOS)');
       // "test-" prefix matches the run-app capability window patterns ([test-*])
       // so the spawned instance's webview is allowed to invoke commands.
       const label = 'test-uiability-' + Date.now();
@@ -205,6 +210,9 @@ export const windowOpsTests: TestCase[] = [
     // absorbing spawn variance.
     timeout: 15000,
     async fn() {
+      // OHOS-only command (see the sibling case above) — off OHOS Run All
+      // must stay green (review tauri#262 T262R-11).
+      await skipUnlessOhos('create_ui_ability_window_racy_attrs is an OHOS-only command (not registered off OHOS)');
       const label = 'test-uia-racy-' + Date.now();
       const result = await invoke<{
         label: string;
@@ -307,6 +315,9 @@ export const windowOpsTests: TestCase[] = [
     // polling variance that tips the sibling cases past the 5s default.
     timeout: 10000,
     async fn() {
+      // OHOS-only command (see the createUIAbilityWindow case above) — off
+      // OHOS Run All must stay green (review tauri#262 T262R-11).
+      await skipUnlessOhos('create_float_window_racy_attrs is an OHOS-only command (not registered off OHOS)');
       const label = 'test-float-racy-' + Date.now();
       const result = await invoke<{
         label: string;
