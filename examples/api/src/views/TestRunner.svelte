@@ -3713,7 +3713,7 @@ initial=${report.initial}, after_open=${report.after_open}, after_close=${report
         const msg = String(e);
         if (msg.includes('not found') || msg.includes('command')) {
           // release 构建的预期形态：sentry_test_panic 被 #[cfg(debug_assertions)]
-          // 门控（cmd.rs:1970），release 下命令不存在 → invoke 拒绝 = dormant 契约
+          // 门控（cmd.rs 的 sentry_test_panic 命令），release 下命令不存在 → invoke 拒绝 = dormant 契约
           // PASS（manual_tests.md §十五 release 形态行判据②；2026-11-10 C2 修正
           // 过时注释「无 debug 门控」）。
           manualResult += '\n\n⚠️ sentry_test_panic command not found (release build — dormant contract, see manual_tests.md §十五 release row).';
