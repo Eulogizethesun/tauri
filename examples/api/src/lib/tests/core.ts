@@ -491,7 +491,7 @@ export const coreTests: TestCase[] = [
     timeout: 6000,
     async fn() {
       // S3-011：应用级 app_hide/app_show 被 cfg(target_os = "macos") 门住
-      // （plugin.rs:41-47），非 macOS 一律 no-op 返回 Ok。断言=干净 resolve +
+      // （app plugin 的 app_hide/app_show 命令体），非 macOS 一律 no-op 返回 Ok。断言=干净 resolve +
       // 主窗可见性不翻（no-op 实证）。窗口级 hide 的 #237 契约拒绝是另一路径。
       // macOS 是该契约的例外（review tauri#262 item 18）：appHide 真隐藏全部
       // 窗口，中态探针在 macOS 上必红——中态断言仅非 macOS 生效。
@@ -518,7 +518,7 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     async fn() {
       // S3-012：set_dock_visibility 在非 macOS 全为 no-op 返回 Ok
-      // （plugin.rs:108-110）。计划稿曾列 manual（判据 dock 图标消失/恢复），
+      // （app plugin 的 set_dock_visibility 命令体）。计划稿曾列 manual（判据 dock 图标消失/恢复），
       // 按源码实证 OHOS 无 macOS 式 Dock、判据定义性不可验——转 auto 契约
       // 断言（#237 诚实契约先例）：双向调用干净 resolve 即链路验证。
       await setDockVisibility(false);
@@ -914,7 +914,7 @@ export const coreTests: TestCase[] = [
       // OHOS.
       await skipUnlessOhos('setEnabled rejects only on OHOS (#225); desktop platforms implement it for real');
       // S1-067「切换启用状态」：OHOS 契约=setEnabled 显式拒绝（#225：dispatcher
-      // 提前报错而非静默 no-op）；isEnabled 恒 true（window/mod.rs:40 无系统态可查）。
+      // 提前报错而非静默 no-op）；isEnabled 恒 true（is_enabled 无系统态可查）。
       // 用子窗不用主窗——万一拒绝未发生也不锁死整个 UI。
       const windowId = 'test-float-enable-' + Date.now();
       await invoke('create_borderless_window', { windowId });
@@ -934,7 +934,7 @@ export const coreTests: TestCase[] = [
           rejected = true;
         }
         assert(rejected, 'setEnabled should reject on OHOS (contract per #225) — a silent success/no-op here is a regression of the honest-error family');
-        assert((await win!.isEnabled()) === true, 'isEnabled should stay true on OHOS (no system enabled/disabled state, window/mod.rs:40)');
+        assert((await win!.isEnabled()) === true, 'isEnabled should stay true on OHOS (no system enabled/disabled state)');
       } finally {
         try { await win!.destroy(); } catch { /* cleanup best-effort */ }
       }
@@ -3303,8 +3303,9 @@ export const coreTests: TestCase[] = [
         // tao's OHOS cursor_position Err is the untracked fail-safe (the
         // auto suite injects no real mouse interaction, so the reading is
         // untracked here), and tauri-runtime-wry maps it through BOTH arms
-        // to Error::FailedToGetCursorPosition (event_loop_window_getter!
-        // macro arm lib.rs:3481-3486, direct main-thread arm :3835-3843);
+        // to Error::FailedToGetCursorPosition (the event_loop_window_getter!
+        // macro arm dispatching EventLoopWindowTargetMessage::CursorPosition,
+        // and the direct main-thread cursor_position arm);
         // tauri-runtime's Display (crates/tauri-runtime/src/lib.rs:162)
         // renders it as "failed to get cursor position" (JS: "runtime
         // error: failed to get cursor position"). FailedToSendMessage

@@ -1458,8 +1458,8 @@ export const pluginTests: TestCase[] = [
     },
   },
   // SOW §六 S6-155「测试Sentry崩溃」— manual 锚（TestRunner 按钮
-  // 'sentryRustPanic'，wrapManual 字面量与本 name 逐字一致）。cmd.rs:1970
-  // #[cfg(debug_assertions)] 门控：debug 构建=真实崩溃+本地捕获（manual_tests.md
+  // 'sentryRustPanic'，wrapManual 字面量与本 name 逐字一致）。cmd.rs 的
+  // sentry_test_panic 命令 #[cfg(debug_assertions)] 门控：debug 构建=真实崩溃+本地捕获（manual_tests.md
   // §十五 debug 行）；release 构建=命令不存在 → invoke 拒绝 = dormant 契约
   // （§十五 release 形态行判据）。
   {

@@ -4125,12 +4125,15 @@ Mutex released, no cascade deadlock: ${ok ? 'PASS ✅' : 'FAIL ❌'}`;
   }
 
   // ── SOW Coverage 面板（Phase D，2026-11-10）──
-  // 读 src/lib/tests/sow-registry.ts 账本，按 §一~§六 渲染四档 + excluded。
+  // 读 src/lib/tests/sow-registry.ts 账本，按 §一~§六 渲染展示档 + excluded。
   // 档位推导是面板自己的展示口径，**与 scripts/sow-check.mjs 的机检推导不同**
   // （issue #20）：✅=std 有 auto 真断言 或 manual 锚数组非空——只查锚存在，
   // 不读 manual_tests.md、不校验锚能否命中文档行；脚本的 ✅ 还要求 hasDoc
   // 命中，悬空锚这里照样 ✅、机检门会红。🟡=cov 列表非空（且非 ✅）；
   // ⚠️=std 引用存在但全非 auto 且 manual 锚数组为空；❌=全空；⊘=plan excluded。
+  // 1130 七档口径（T262R-5）的 partialAuto/contract/docSkip 登记条目在本面板
+  // 的推导下并入 ✅ 桶（面板不读这些字段）——展示账因此比机检七档账更乐观，
+  // 权威口径以 sow:check 输出为准。
   // 面板只做展示（读账本），机检门（引用存在性/计数对账/selftest 红臂）仍在
   // sow-check——页面内不重复校验。
   const stdCategoryMap = new Map();
@@ -4225,10 +4228,10 @@ Mutex released, no cascade deadlock: ${ok ? 'PASS ✅' : 'FAIL ❌'}`;
     </div>
   {/if}
 
-  <!-- SOW Coverage 面板（Phase D）：504 能力 ×四档账，读注册表渲染 -->
+  <!-- SOW Coverage 面板（Phase D）：SOW 能力 ×展示账，读注册表渲染 -->
   <div class="mt-2 pt-2 border-t-1 border-solid border-code">
     <button class="btn" onclick={() => (sowPanelOpen = !sowPanelOpen)}>
-      {sowPanelOpen ? '▼' : '▶'} SOW Coverage（{sowTiered.length} 项四档账）
+      {sowPanelOpen ? '▼' : '▶'} SOW Coverage（{sowTiered.length} 项展示账）
     </button>
     {#if sowPanelOpen}
       <div class="text-xs mt-2 p-2 rd-1 bg-black/10 dark:bg-white/10">

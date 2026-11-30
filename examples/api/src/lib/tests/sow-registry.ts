@@ -88,8 +88,10 @@ export const SOW_EXPECTED_COUNTS: Record<string, number> = {
   '六': 157
 };
 
-/** 冻结基线（A3 2026-11-10 冻结；B 批同日更新）：机器推导 504 口径四档分布
- *  （全量 514 − §四 10 流程豁免）。sow-check.mjs 对账目标。对 1109 审计账
+/** 冻结基线（A3 2026-11-10 冻结；B 批同日更新）：机器推导 504 口径分布
+ *  （A3 时点判档口径；全量 514 − §四 10 流程豁免）。sow-check.mjs 对账目标
+ *  已随批注演进——现为 SOW_BASELINE_1130（七档，见下方 1130 修订段），A3/B
+ *  历史账留档不废。对 1109 审计账
  *  439/58/4/3 的全部差额已逐条归因（见下），实测优先——禁止改判据凑数，
  *  禁止回填手填判定。
  *
@@ -153,7 +155,7 @@ export const SOW_EXPECTED_COUNTS: Record<string, number> = {
  *  string（Rust menu.rs Menu::default 非 macOS 模板：Edit/Window/Help）。
  *  C4 后 500/1 → C5 后 501/0：🟡 cov-only 清零，504 口径全量 ✅/excluded。
  *
- *  P0-3 批（孤儿标记消解，2026-11-10，C5 后追加；不改四档计数）：4 孤儿全落名分——
+ *  P0-3 批（孤儿标记消解，2026-11-10，C5 后追加；不改档位计数）：4 孤儿全落名分——
  *  ① shell.sidecar→S6-136 excluded（B 批已登记）；② shell.Command.spawn→
  *  S6-137 std 落名分（desktop risk-supplement 实跑臂 + mobile 沙箱形态占位）；
  *  ③ menu.about_exec→S5M-034 manual=§2.1 新行（复用既有 MenuBar Show 按钮恢复的
@@ -168,7 +170,7 @@ export const SOW_EXPECTED_COUNTS: Record<string, number> = {
  *  不新增条目（各自 std/manual 行已存在，判据随修复收敛）。⑤ 额外挂复验载体：
  *  MTD 新 §36.12 行（S1-018/S2-032 manual 各 +1 引用）+ 两条目 std 各 +1 锚点
  *  （三击 TR 按钮，绝对语义判定；基线漂移披露=ArkWeb 原生热键/捏合缩放不经
- *  wry，无 getter 读真值不可行）——MTD 行 250→251，四档计数不变。
+ *  wry，无 getter 读真值不可行）——MTD 行 250→251，档位计数不变。
  *  C5/P0-3 后 501/3 → fix 批后 502/2。
  *
  *  审计账 → 冻结基线 差额归因（类别级，逐条见各分片 note）：

@@ -557,7 +557,7 @@ export const windowOpsTests: TestCase[] = [
   {
     // On OHOS, setOuterPosition's "actual move" effect **cannot be reliably verified from JS read-back**:
     // outerPosition() reads from window_rect, which is filled by the ArkTS window_rect_change callback
-    // (lifecycle.rs:175-179). resize fires the size callback → #142's setInnerSize read-back is reliable;
+    // (the ability repo's make_on_window_rect_change callback). resize fires the size callback → #142's setInnerSize read-back is reliable;
     // but a pure moveWindowTo only changes position and does not fire the rect callback we listen to, so read-back stays at the old value
     // (measured: a Float sub-window stayed orig(515,343)→after(515,343), completely unchanged). On the main window the system's
     // free-window WM relocates non-deterministically (e.g. (699,651)), so read-back passes and fails sporadically. Neither window type

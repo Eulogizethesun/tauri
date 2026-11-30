@@ -112,15 +112,15 @@
 //               three mutation needles kept verbatim - its own entry,
 //               header-touching, completed here by the next hand-edit
 //               per protocol
-//   (SHA pending - the entry below is header-touching, its SHA filled
-//               in by the next hand-edit per protocol) - the issue
+//   5b20181e6 - the issue
 //               Eulogizethesun/tauri#248 TR-5 smoke relabel: the
 //               float.hide+show+center case is renamed to carry the
 //               suite's smoke convention ("... smoke (hide() dispatch
 //               outcome unverifiable from JS)") because the
 //               "dispatched AND applied" discriminator is NOT
 //               constructible at this layer - tao's is_minimized() is
-//               also a mirror read (tao window.rs:2115, fed by the same
+//               also a mirror read (tao's platform_impl is_minimized(),
+//               fed by the same
 //               eager pair-write as the visible bit in set_visible's
 //               sub-window hide arm), the real ArkTS-side read-back
 //               (win.getWindowStatus() via WindowPlugin.ets windowState)
@@ -135,6 +135,21 @@
 //               (the case passes even when ArkTS no-ops after the eager
 //               mirror write). All pre-existing assertions kept verbatim;
 //               the case remains a plain TestCase (still not blind()).
+//   (SHA pending - the entry below is header-touching, its SHA filled
+//               in by the next hand-edit per protocol) - the 2026-11-30
+//               doc-consistency sweep (review tauri#262 T262R-13's
+//               symbol-anchor remedy applied to this file's one stale
+//               cross-repo line anchor): 5b20181e6's SHA filled into
+//               its entry above per protocol, and that entry's
+//               "tao window.rs:2115" reference replaced with the
+//               symbol anchor "tao's platform_impl is_minimized()"
+//               (tao's src/window.rs is 1924 lines so the number had
+//               long stopped resolving; the mirror implementation is
+//               the OHOS platform_impl one); the OTHER cross-repo
+//               reference below (crates/plugin-window/src/lib.rs:771
+//               is_window_minimized, in this entry and once more
+//               around dg:750) was re-verified exact at the ability
+//               head 81874214 and kept verbatim
 // 用例语义: 盲调用（执行即覆盖）——错误被吞掉但错误分支被点亮；
 //           命令/插件不存在 → skip；其余任何结果（含业务错误）→ pass。
 import { skip, skipOnMobile, type TestCase } from '../test-runner';
