@@ -287,7 +287,12 @@ export const sowS2: SowItem[] = [
     name: '设置Webview背景',
     std: ['webview.setBackgroundColor routes to the labeled target'],
     cov: ['driver: webview.setBackgroundColor', 'fault: webview.set-background-color.error'],
-    note: '1130 review T262R-9 锚修：std 臂换『webview.setBackgroundColor routes to the labeled target』（Webview 层 wire——三腿：真目标 liveness+bogus-label 高层拒绝（前端 label 回退判别）+raw invoke 拒绝；与 clearAllBrowsingData 同族 label 路由形状）。旧 std 臂（window-ops D11 Float 腿）调用的是 Window.setBackgroundColor=窗口容器色，非本条能力的 Webview 背景——保留为伴侣证据（容器色可单独更新，API 20+）。平台契约披露：ArkWeb Web 组件仅在创建时消费 backgroundColor，运行期经此 API 更新对 WebView 本体是 no-op（packages/api webview.d.ts 已载；wry 仍经 PendingOp 派发）——运行期可断言的是路由+接受，视觉生效=创建期行为（manual §36）；cov 臂 driver:webview.setBackgroundColor + fault 错误分支补齐',
+    // review tauri#262 T262R2-3：std 三腿只能证「路由+接受」（后端改纯 resolve/no-op
+    // 仍过），背景真值是创建期视觉行为且 §36.4 的 BG 行均为 Window 容器级——本条
+    // 降 partialAuto:'shallow-api'（与 S1-002 的契约 no-op 分档区分：本条命令仍
+    // 接受并 resolve，缺的是行为断言，不是显式拒绝）。
+    partialAuto: 'shallow-api',
+    note: '1130 review T262R-9 锚修：std 臂换『webview.setBackgroundColor routes to the labeled target』（Webview 层 wire——三腿：真目标 liveness+bogus-label 高层拒绝（前端 label 回退判别）+raw invoke 拒绝；与 clearAllBrowsingData 同族 label 路由形状）。旧 std 臂（window-ops D11 Float 腿）调用的是 Window.setBackgroundColor=窗口容器色，非本条能力的 Webview 背景——保留为伴侣证据（容器色可单独更新，API 20+）。平台契约披露：ArkWeb Web 组件仅在创建时消费 backgroundColor，运行期经此 API 更新对 WebView 本体是 no-op（packages/api webview.d.ts 已载；wry 仍经 PendingOp 派发）——运行期可断言的是路由+接受，视觉生效=创建期行为（MTD 无 Webview 级背景行，§36.4 的 BG 行是 Window 容器级）；cov 臂 driver:webview.setBackgroundColor + fault 错误分支补齐',
   },
   {
     id: 'S2-034',

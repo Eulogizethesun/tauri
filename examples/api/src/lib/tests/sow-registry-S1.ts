@@ -141,7 +141,11 @@ export const sowS1: SowItem[] = [
     group: '窗口几何',
     name: '设置窗口尺寸',
     std: ['window.set_size resizes window (resize)', 'window.setInnerSize actually resizes (main window)'],
-    note: 'core『window.set_size resizes window (resize)』（innerSize>0 断言）+ wops『window.setInnerSize actually resizes (main window)』（精确读回）',
+    // review tauri#262 T262R2-2：§二十一『窗口缩放后底部内容完整』是本条能力的
+    // 视觉完整性证据行（边缘拉伸缩放后底部无裁剪），从 reverse-orphan 白名单
+    // 转为正式 manual 锚（原白名单把 SOW 范围内的证据行留在「永远绿」路径）。
+    manual: ['§二十一|窗口缩放后底部内容完整'],
+    note: 'core『window.set_size resizes window (resize)』（innerSize>0 断言）+ wops『window.setInnerSize actually resizes (main window)』（精确读回）+ MTD §二十一『窗口缩放后底部内容完整』 T0（缩放后视觉完整性——6fd8c0a Web 组件尺寸回归的终验行，2026-08-31 PASS）',
   },
   {
     id: 'S1-013',
@@ -946,8 +950,8 @@ export const sowS1: SowItem[] = [
     std: ['window.startDragging (mouse drag)'],
     cov: ['float window dragging (startDragging/startResizeDragging)'],
     manual: ['§36.10|Window Dragging — 窗口拖拽'],
-    contract: 'reject', // 1127 诚实分档：判据=显式契约拒绝（真实拖拽能力由手动体验行承载，见 note）
+    contract: 'reject', // 1127 诚实分档：判据=显式契约拒绝（真实拖拽能力由已登记的 §36.10 手动行承载，见 note）
     plan: { kind: 'manual', batch: 'C3' },
-    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR startDragging 按钮 + MTD §36.10 新行。真机第 4 轮（16:32）定性：显式契约拒绝「startDragging is not supported on OpenHarmony」（ohos_unsupported 家族，runtime-wry lib.rs start_dragging）——功能存在但调用上下文约束：ArkTS startMoving 只能在触摸按下回调内调用（子窗标题栏拖拽真机已验证可用），JS 命令上下文不满足前置 → 显式拒绝。判据改判=点击后日志出现 not supported 即 PASS（真实拖拽能力由 §二十一『窗口缩放后底部内容完整』/§36.1『Window DPI』 手动拖拽体验行承载）；startResizeDragging<API20 版本门负断言（wox float window dragging 用例的 startResizeDragging 版本门臂）保留在 cov',
+    note: 'C3 已挂接（2026-11-10）：core.ts manual 锚点 + TR startDragging 按钮 + MTD §36.10 新行。真机第 4 轮（16:32）定性：显式契约拒绝「startDragging is not supported on OpenHarmony」（ohos_unsupported 家族，runtime-wry lib.rs start_dragging）——功能存在但调用上下文约束：ArkTS startMoving 只能在触摸按下回调内调用（子窗标题栏拖拽真机已验证可用），JS 命令上下文不满足前置 → 显式拒绝。判据改判=点击后日志出现 not supported 即 PASS（真实拖拽能力由本条已登记的 §36.10『Window Dragging — 窗口拖拽』手动行承载；review tauri#262 T262R2-2：原 note 另引 §二十一『窗口缩放后底部内容完整』/§36.1『Window DPI』——前者是 resize 完整性判据（已改挂 S1-012），后者是 DPI 判据，均非拖拽承载，删引）；startResizeDragging<API20 版本门负断言（wox float window dragging 用例的 startResizeDragging 版本门臂）保留在 cov',
   },
 ];

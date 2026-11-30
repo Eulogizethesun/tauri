@@ -233,19 +233,21 @@ export const SOW_BASELINE_1127 = {
  *       仍凭已验证文档行判 ✅，std 锚承重范围在 note 披露）；
  *     · runtime-skip 1 条：S6-069 统一日志输出——attachLogger 回环臂在
  *       skip_logger+Stdout 配置下运行期 skip，无条件可失败断言=类型+命令路由；
- *     · shallow-api 1 条：S5M-024 预定义·粘贴——唯一 std 锚只构造菜单项不验行为
- *       （与同族 S5M-074 的 docSkip 口径对齐，不再一条 ✅ 一条拒答）。
+ *     · shallow-api 2 条：S5M-024 预定义·粘贴——唯一 std 锚只构造菜单项不验行为
+ *       （与同族 S5M-074 的 docSkip 口径对齐，不再一条 ✅ 一条拒答）；S2-033
+ *       设置 Webview 背景（T262R2-3）——std 三腿只证路由+接受，背景真值是
+ *       创建期视觉行为（MTD 无 Webview 级背景行），auto 侧不折算 ✅。
  *   - contract +1 条（T262R-6）：S1-002 创建隔离存储窗口——data_directory 在
  *     OHOS 是契约性 no-op（存储但不消费：ArkWeb 一个应用内所有 Web 组件共享按
  *     origin 索引的同一 WebStorage），拆到 contract 档；OHOS 的真实隔离杠杆=
  *     useHttpsScheme 跨源（另一机制、另一条证据，专条用例内读回断言 null），
  *     不再用同一个 ✅ 覆盖两者。
- * 复算：ok 489 = 1127 ok 493 − partialAuto 3 − contract(新增) 1；其余档位与 1127 一致。
+ * 复算：ok 488 = 1127 ok 493 − partialAuto 4 − contract(新增) 1；其余档位与 1127 一致。
  * 1127/1109 基线继续导出留档（判据口径演进记录）。
  */
 export const SOW_BASELINE_1130 = {
-  ok: 489,          // ✅（1130 诚实分档：493 − partialAuto 3 − contract +1）
-  partialAuto: 3,   // ⏭ auto 部分承重（positive-manual/runtime-skip/shallow-api）
+  ok: 488,          // ✅（1130 诚实分档：493 − partialAuto 4 − contract +1）
+  partialAuto: 4,   // ⏭ auto 部分承重（positive-manual/runtime-skip/shallow-api；T262R2-3 +S2-033）
   contract: 7,      // ⏭ contract:'reject'（显式拒绝/契约 no-op/定义性缺席即 PASS 的登记条目；1130 +S1-002）
   docSkip: 3,       // ⏭ 文档行拒答口径（平台限制 SKIP / 当前无法验证）
   covOnly: 0,       // 🟡

@@ -108,11 +108,11 @@ export const ohosGapTests: TestCase[] = [
   },
 
   // ─── A.1: os version / locale / hostname ───
-  // version() is sync (reads compile-time os_info). On OHOS os_info is
-  // unsupported → Version::Semantic(0,0,0) placeholder. Task 1 will replace
-  // this with a real OHOS version. Until then we assert the honest baseline
-  // (non-empty string) and RECORD "0.0.0" without failing — a placeholder is
-  // not a regression. Once task 1 lands, tighten to assert major > 0.
+  // version() is sync (reads compile-time os_info). Task 1 (version::init)
+  // HAS landed: on OHOS version() resolves a real version, so a "0.0.0"
+  // placeholder there is a REGRESSION (red, see the major > 0 assert below).
+  // Off OHOS the placeholder stays a documented legitimate state (host
+  // os_info can fail to parse) and is recorded without failing.
   {
     name: '@tauri-apps/plugin-os.version',
     category: 'side-effect',
@@ -134,7 +134,7 @@ export const ohosGapTests: TestCase[] = [
       const major = parseInt(parts[0] ?? '0', 10);
       assert(!Number.isNaN(major) && major >= 0, `version major should be a non-negative integer, got "${v}"`);
       // 任务1（version::init）已落地：OHOS 上应为真实版本号（major > 0），
-      // manual_tests.md §三十 的占位语义已过时，断言收紧为强校验。
+      // manual_tests.md §五 的占位语义已过时，断言收紧为强校验。
       if (platform() === 'ohos') {
         assert(major > 0, `on OHOS version() should be a real version > 0.0.0, got "${v}"`);
       }

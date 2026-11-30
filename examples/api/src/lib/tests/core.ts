@@ -1470,6 +1470,11 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     timeout: 20000,
     async fn() {
+      // test_web_page_snapshot is registered off OHOS but its command body
+      // emits {success:false, error:'web_page_snapshot only available on
+      // OHOS'} there — the asserts below would fail. Skip off OHOS instead
+      // (T262R2-1).
+      await skipUnlessOhos('web_page_snapshot only produces a snapshot on OHOS (T262R2-1); off OHOS the command resolves success=false by contract');
       const resultPromise = new Promise<any>((resolve) => {
         const unlisten = listen('web-page-snapshot-result', (event) => {
           unlisten.then((fn) => fn());
@@ -3706,6 +3711,10 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     timeout: 30000,
     async fn() {
+      // create_transparent_ui_ability_window is #[cfg(target_env="ohos")] —
+      // off OHOS the command is not registered and the invoke below rejects,
+      // which runTests would record as a fail. Guard the whole case instead.
+      await skipUnlessOhos('create_transparent_ui_ability_window is registered only on OHOS (T262R2-1); off OHOS the invoke would reject as an unregistered command');
       const windowId = 'autotest-' + Date.now();
       const diag = await invoke<{
         label: string;

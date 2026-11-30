@@ -311,12 +311,13 @@ export function verify({ registry, expectedCounts, baseline, catalog, docRows, w
     }
   }
 
-  // 5.3 七档推导 + 账目（review tauri#262 item 11：ok 拆出两支诚实档——
+  // 5.3 七档推导 + 账目（review tauri#262 item 11 + T262R-5/T262R-8：ok 拆出
+  //   三支诚实档——partialAuto=条目登记 partialAuto（'positive-manual'|
+  //   'runtime-skip'|'shallow-api'）且无已验证（非拒答）文档行：std 锚可运行
+  //   但断言不完整承重，auto 侧不折算 ✅；
   //   contract=条目登记 contract:'reject'（PASS 判据=平台显式拒绝/契约性 no-op/定义性缺席），
-  //   docSkip=文档锚全是拒答行。review T262R-5/T262R-8 再拆 partialAuto 档——
-  //   条目登记 partialAuto（'positive-manual'|'runtime-skip'|'shallow-api'）且无
-  //   已验证（非拒答）文档行：std 锚可运行但断言不完整承重，auto 侧不折算 ✅。
-  //   三档均输出 warning 行（常显，不静默），且不触发 [orphan]/[missing]——它们自带处置。）
+  //   docSkip=文档锚全是拒答行。三档均输出 warning 行（常显，不静默），且不触发
+  //   [orphan]/[missing]——它们自带处置。）
   const tally = { ok: 0, partialAuto: 0, contract: 0, docSkip: 0, covOnly: 0, manualOnly: 0, missing: 0, excluded: 0 };
   const perSection = {};
   const orphanCandidates = [];
@@ -442,7 +443,7 @@ export function verify({ registry, expectedCounts, baseline, catalog, docRows, w
     }
   }
 
-  return { errors, warnings, tally, perSection, byName, docBySec };
+  return { errors, warnings, tally, perSection, byName, docBySec, unreferenced, allowlisted };
 }
 
 // ─── 6. P0-2 计数对账（std 实跑口径 / cov 分项 / 文档行口普查） ───────────────
@@ -467,7 +468,7 @@ function p02Counts(catalog, docRows, mtdText) {
   return out;
 }
 
-// ─── 7. 变异红臂（--selftest：5 个变异逐一必须令 verify 报错） ─────────────────
+// ─── 7. 变异红臂（--selftest：6 个变异逐一必须令 verify 报错） ─────────────────
 function mutate(registry, kind) {
   const reg = structuredClone(registry);
   if (kind === 'pop-allow') {
@@ -598,10 +599,10 @@ const input = {
 };
 
 if (SELFTEST) {
-  // 变异红臂：对「registry 输入」做 5 个变异，逐一必须令 verify 产生 ≥1 error；
-  // pop-allow 变异「reverse-orphan 白名单输入」——摘掉一条白名单条目令其对应
-  // 文档行翻成 unexpected → strict ERROR（review tauri#262 T262R-12 的红臂：
-  // 证明未引用漂移在 strict 档真的会拦）。
+  // 变异红臂：对「registry 输入」做 5 个变异，对「reverse-orphan 白名单输入」
+  // 做 1 个（pop-allow，共 6 个），逐一必须令 verify 产生 ≥1 error；
+  // pop-allow 摘掉一条白名单条目令其对应文档行翻成 unexpected → strict ERROR
+  // （review tauri#262 T262R-12 的红臂：证明未引用漂移在 strict 档真的会拦）。
   const mutations = ['drop-docrow', 'corrupt-std', 'dup-id', 'null-reason', 'make-orphan', 'pop-allow'];
   let pass = 0;
   for (const kind of mutations) {
@@ -617,9 +618,18 @@ if (SELFTEST) {
       }
     }
     if (kind === 'pop-allow') {
-      // 摘掉第一条白名单条目：对应文档行从「白名单预期」变「未引用且不在白名单」
-      const first = [...input.reverseOrphanAllow][0];
-      allowOverride = new Set([...input.reverseOrphanAllow].filter((k) => k !== first));
+      // review tauri#262 T262R2-2：旧实现固定摘白名单第一条——若那条恰好已被
+      // 注册表引用（登记 manual 锚后忘清名单），摘掉它不产生任何 error，红臂
+      // 空转。改为先对未变异输入跑一次 verify 取 unreferenced 集合，再从中挑
+      // 一条「未引用且当前确在白名单」的行摘出：该行随即翻 unexpected →
+      // strict ERROR，红臂不依赖名单排序。
+      const base = verify({ ...input, registry: input.registry });
+      const candidate = base.unreferenced.find((r) => input.reverseOrphanAllow.has(r.key + '|' + r.name));
+      if (!candidate) {
+        console.log('  [selftest] FAIL  摘白名单：白名单中已无「未引用」行可摘（名单为空或条目全被引用）——红臂前提消失，须重设计');
+        continue; // pass 不递增 → 总分不足 → selftest 退出 1
+      }
+      allowOverride = new Set([...input.reverseOrphanAllow].filter((k) => k !== candidate.key + '|' + candidate.name));
     }
     const r = verify({ ...input, registry: reg, strictThreePiece: true, ...(allowOverride ? { reverseOrphanAllow: allowOverride } : {}) });
     if (r.errors.length > 0) { pass++; console.log(`  [selftest] PASS  ${m.desc} → ${r.errors.length} 条错误（首条: ${r.errors[0]}）`); }

@@ -6,15 +6,16 @@
 // 语义：strict 档（默认）下，不在本名单且未被注册表引用的 T 标记行=ERROR（新漂移
 // 被拦）；在名单=常显 warning（名单本身可见）。名单条目若变得被引用/消失→
 // stale-allowlist warning 提示清理。运行期降级旗标：--reverse-orphan=warn。
+// review tauri#262 T262R2-2：SOW 范围内、note 自认是证据的 manual 行不得留在这里
+// （原「六|isEnabled()」「二十一|窗口缩放后底部内容完整」两条已移除——前者随 S6-059
+// 登记 manual 锚，后者从 S1-088 note 删去错引）。本名单只收「按设计不被引用」的行。
 
 export const SOW_REVERSE_ORPHAN_ALLOW = [
-  "六|isEnabled() — 查询自启动状态",
   "九|应用层退出确认 — Exit Confirm 弹窗（#103 之上的应用 UX）",
   "九|danger-mode restart — request_restart 杀进程重启拉起（#101）",
   "十六|webview.reparent returns error — 防死锁验证",
   "十六|webview operations after failed reparent — 无级联死锁",
   "十六|webview.create_webview — multi-webview 创建验证",
-  "二十一|窗口缩放后底部内容完整",
   "二十一|fs scope 保存到文件",
   "二十二|Opener openUrl — 打开 URL",
   "二十七|dialog::error() 降级 — 不 panic",

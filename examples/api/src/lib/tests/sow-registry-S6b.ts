@@ -183,7 +183,7 @@ export const sowS6b: SowItem[] = [
     name: '请求本地资源',
     std: ['@tauri-apps/plugin-localhost.fetch 200'],
     manual: ['§二十五|Localhost fetch — 200 + CORS 放行'],
-    note: 'std plugins『@tauri-apps/plugin-upload.download (localhost:3005)』 断言 200 + body 非空（127.0.0.1:3005/index.html）；manual §二十五 T0；源码该条目缺 category 字段，runner 按「非 manual」实跑',
+    note: 'std plugins『@tauri-apps/plugin-localhost.fetch 200』 断言 200 + body 非空（127.0.0.1:3005/index.html）；manual §二十五 T0；源码该条目缺 category 字段，runner 按「非 manual」实跑（review tauri#262 T262R2-4：原 note 误写 plugin-upload.download——那是另一条 std 锚（plugins.ts download 用例），本条锚是 localhost fetch）',
   },
 
   // ── 行 19 扫码（plugin-barcode-scanner）──
@@ -415,7 +415,7 @@ export const sowS6b: SowItem[] = [
     cov: ['side-replay: side.opener.openUrl.localhost'],
     manual: ['§二十二|Opener openUrl — 打开本地链接'],
     plan: { kind: 'manual', batch: 'C2' },
-    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts（wrapManual 锚名 opener.openUrl (localhost)）+ TR Opener openUrl 按钮（openUrl http://127.0.0.1:3005/index.html，零外网依赖）+ manual_tests.md §二十二新行（T0，判据=系统浏览器打开 127.0.0.1:3005 资产服务页）；§二十二 openUrl https 外链行（:464）不动。2026-11-10 真机复验 PASS（pid 62423）：openUrl 干净 resolve 70ms（#207 resolve 口径同款），文档行已 ✅ 归一',
+    note: 'C2 已挂接（2026-11-10）：std 空 fn 占位 plugins.ts（wrapManual 锚名 opener.openUrl (localhost)）+ TR Opener openUrl 按钮（openUrl http://127.0.0.1:3005/index.html，零外网依赖）+ manual_tests.md §二十二新行（T0，判据=系统浏览器打开 127.0.0.1:3005 资产服务页）；§二十二『Opener openUrl — 打开 URL』外链行不动（review tauri#262 T262R2-4：原 note 写裸 :464 行号——已漂，换用例名锚）。2026-11-10 真机复验 PASS（pid 62423）：openUrl 干净 resolve 70ms（#207 resolve 口径同款），文档行已 ✅ 归一',
   },
   {
     id: 'S6-143',

@@ -545,6 +545,9 @@ export const sowS6a: SowItem[] = [
     name: '查询自启状态',
     std: ['@tauri-apps/plugin-autostart.isEnabled'],
     cov: ['driver: autostart.lifecycle'],
+    // review tauri#262 T262R2-2：note 自认 manual §六『isEnabled()』为证据行，须真正
+    // 登记 manual 锚（并从 reverse-orphan 白名单移除），否则该行留在「永远绿」路径。
+    manual: ['§六|isEnabled() — 查询自启动状态'],
     note: 'plugins『@tauri-apps/plugin-autostart.isEnabled』（boolean 或 API21 版本统一错误双臂断言）+ manual §六『isEnabled()』 T0（设置页开关一致性三轮验证）+ drv『autostart.lifecycle』',
   },
   {
@@ -910,7 +913,7 @@ export const sowS6a: SowItem[] = [
       'window-state save_window_state + restore_state round-trip (all flags)',
     ],
     cov: ['driver: window-state.save+restore'],
-    note: 'plugins『@tauri-apps/plugin-window-state.filename+save+restore』（filename 非空断言；1127 补真读回——清 min 约束后缩到 PhysicalSize(1000,700) 落定→save→改 PhysicalSize(1100,770)→restore→轮询断言回到 1000x700，review tauri#262 item 12）+ core『window-state save_window_state + restore_state round-trip (all flags)』（全 flag 63 往返，p3-restore-state-lock-hygiene 回归防护；1130 review T262R-7 重写为真往返——旧体 save/restore 之间不变几何，no-op restore 也过；现同尺寸 1000x700→1100x770→save→restore→轮询回 1000x700，finally 恢复初始几何+约束+ALL 保存）+ drv『window-state.save+restore』',
+    note: 'plugins『@tauri-apps/plugin-window-state.filename+save+restore』（filename 非空断言；1127 补真读回——清 min 约束后缩到 PhysicalSize(1000,700) 落定→save→改 PhysicalSize(1100,770)→restore→轮询断言回到 1000x700，review tauri#262 item 12）+ core『window-state save_window_state + restore_state round-trip (all flags)』（全 flag 63 往返，p3-restore-state-lock-hygiene 回归防护；1130 review T262R-7 重写为真往返——旧体 save/restore 之间不变几何，no-op restore 也过；现 1000x700 落定→save→1100x770→restore→轮询断言回 1000x700（review tauri#262 T262R2-4：原 note 顺序误写 1100x770 在 save 前——实际 save 时窗口仍是 1000x700，按 note 旧序执行会存错基线），finally 恢复初始几何+约束+ALL 保存）+ drv『window-state.save+restore』',
   },
   {
     id: 'S6-099',
