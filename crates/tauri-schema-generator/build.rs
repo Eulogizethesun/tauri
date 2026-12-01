@@ -4,6 +4,7 @@
 
 use std::{error::Error, path::PathBuf};
 
+use schemars::schema::Schema;
 use serde::Deserialize;
 use tauri_utils::{
   acl::{capability::Capability, Permission, Scopes},
@@ -48,6 +49,24 @@ pub fn main() -> Result<(), Box<dyn Error>> {
     let (filename, mut config_schema) = schema!("config", Config);
     let schema_metadata = config_schema.schema.metadata.as_mut().unwrap();
     schema_metadata.id = Some(format!("https://schema.tauri.app/config/{tauri_ver}"));
+
+    // review tauri#262 (T262R-1): schemars 0.8 has no attribute that maps
+    // to the `minProperties` keyword, so the derived schema for
+    // `OpenHarmonyRequestPermissions` cannot express the handwritten
+    // visitor's empty-object rejection on its own (`deny_unknown_fields`
+    // covers the unknown-key half via the struct's serde attribute; this
+    // step covers the empty-object half). Set it here so editor/IDE schema
+    // validation rejects `{}` the same way `tauri ohos init/build` does,
+    // instead of only failing at the CLI.
+    if let Some(Schema::Object(definition)) = config_schema
+      .definitions
+      .get_mut("OpenHarmonyRequestPermissions")
+    {
+      definition
+        .object
+        .get_or_insert_with(Default::default)
+        .min_properties = Some(1);
+    }
 
     let config_schema = serde_json::to_string_pretty(&config_schema)?;
     write_if_changed(schemas_dir.join(filename), &config_schema)?;

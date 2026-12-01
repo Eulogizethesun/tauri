@@ -574,6 +574,37 @@ class Webview {
   }
 
   /**
+   * Reloads the current page of this webview.
+   * @example
+   * ```typescript
+   * import { getCurrentWebview } from '@tauri-apps/api/webview';
+   * await getCurrentWebview().reload();
+   * ```
+   *
+   * #### Platform-specific:
+   *
+   * - **OpenHarmony**: Routed through ArkWeb's `WebviewController.refresh`.
+   * - **Android / iOS**: The command is not registered on mobile targets —
+   *   the call fails with a "command not found" error (the same registration
+   *   shape as `setZoom`, which is desktop-only at the command layer).
+   *
+   * Fork extension: upstream tauri v2 has no JS `Webview.reload` (only the
+   * Rust `Webview::reload` method), so this method has no upstream version
+   * lineage.
+   *
+   * @returns A promise indicating the success or failure of the operation.
+   */
+  async reload(): Promise<void> {
+    // `label` for cross-webview routing — same rationale as
+    // clearAllBrowsingData: without it the backend falls back to the
+    // invoking webview, so `Webview.getByLabel(x).reload()` would reload the
+    // caller instead of x.
+    return invoke('plugin:webview|webview_reload', {
+      label: this.label
+    })
+  }
+
+  /**
    * Moves this webview to the given label.
    * @example
    * ```typescript
@@ -613,7 +644,7 @@ class Webview {
   /**
    * Specify the webview background color.
    *
-   * #### Platfrom-specific:
+   * #### Platform-specific:
    *
    * - **macOS / iOS**: Not implemented.
    * - **Windows**:

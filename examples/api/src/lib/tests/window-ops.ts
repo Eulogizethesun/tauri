@@ -1,4 +1,4 @@
-import { skip, skipOnMobile, ohosSdkApiVersion, type TestCase } from '../test-runner';
+import { skip, skipOnMobile, skipUnlessOhos, ohosSdkApiVersion, type TestCase } from '../test-runner';
 import { getCurrentWindow, currentMonitor, Window } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -163,6 +163,11 @@ export const windowOpsTests: TestCase[] = [
     // walks past the runner's 5s default. Same for the racy-attrs repro below.
     timeout: 10000,
     async fn() {
+      // The create_ui_ability_window command is #[cfg(target_env = "ohos")]
+      // in cmd.rs — on Windows/Linux/macOS it is not registered and the
+      // invoke would reject (review tauri#262 T262R-11: Run All must stay
+      // green off OHOS).
+      await skipUnlessOhos('create_ui_ability_window is an OHOS-only command (not registered off OHOS)');
       // "test-" prefix matches the run-app capability window patterns ([test-*])
       // so the spawned instance's webview is allowed to invoke commands.
       const label = 'test-uiability-' + Date.now();
@@ -205,6 +210,9 @@ export const windowOpsTests: TestCase[] = [
     // absorbing spawn variance.
     timeout: 15000,
     async fn() {
+      // OHOS-only command (see the sibling case above) — off OHOS Run All
+      // must stay green (review tauri#262 T262R-11).
+      await skipUnlessOhos('create_ui_ability_window_racy_attrs is an OHOS-only command (not registered off OHOS)');
       const label = 'test-uia-racy-' + Date.now();
       const result = await invoke<{
         label: string;
@@ -307,6 +315,9 @@ export const windowOpsTests: TestCase[] = [
     // polling variance that tips the sibling cases past the 5s default.
     timeout: 10000,
     async fn() {
+      // OHOS-only command (see the createUIAbilityWindow case above) — off
+      // OHOS Run All must stay green (review tauri#262 T262R-11).
+      await skipUnlessOhos('create_float_window_racy_attrs is an OHOS-only command (not registered off OHOS)');
       const label = 'test-float-racy-' + Date.now();
       const result = await invoke<{
         label: string;
@@ -546,7 +557,7 @@ export const windowOpsTests: TestCase[] = [
   {
     // On OHOS, setOuterPosition's "actual move" effect **cannot be reliably verified from JS read-back**:
     // outerPosition() reads from window_rect, which is filled by the ArkTS window_rect_change callback
-    // (lifecycle.rs:175-179). resize fires the size callback → #142's setInnerSize read-back is reliable;
+    // (the ability repo's make_on_window_rect_change callback). resize fires the size callback → #142's setInnerSize read-back is reliable;
     // but a pure moveWindowTo only changes position and does not fire the rect callback we listen to, so read-back stays at the old value
     // (measured: a Float sub-window stayed orig(515,343)→after(515,343), completely unchanged). On the main window the system's
     // free-window WM relocates non-deterministically (e.g. (699,651)), so read-back passes and fails sporadically. Neither window type
@@ -783,7 +794,7 @@ export const windowOpsTests: TestCase[] = [
   // handle directly (same API for both kinds, no branch semantics); closeWindow→reachable only via the menu path (Float has no menu;
   // the branch is defensive code; code-audit verdict: not automated).
   {
-    name: 'window Float kind-branch ops (D11: decorations/flags/minimize/show)',
+    name: 'window Float kind-branch ops (D11: decorations/flags/minimize/show/background-color)',
     category: 'auto',
     async fn() {
       await skipOnMobile('the branch ops exercised here (setDecorations/minimize/decoration flags) are upstream cfg(desktop) window commands absent from the mobile build');
