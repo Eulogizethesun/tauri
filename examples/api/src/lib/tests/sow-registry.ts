@@ -226,7 +226,7 @@ export const SOW_BASELINE_1127 = {
 /**
  * 1130 修订（review tauri#262 T262R-5/T262R-6/T262R-8）：1127 口径里两组注水被拆出
  * ✅——用例一条未删，变的是账目不再把部分承重的证据注水进 ✅：
- *   - partialAuto 3 条（T262R-5/T262R-8）：std 锚可运行但断言不完整承重——
+ *   - partialAuto 4 条（T262R-5/T262R-8/T262R2-3）：std 锚可运行但断言不完整承重——
  *     · positive-manual 1 条：S1-053 设置窗口效果——OHOS 无效果状态 getter
  *       （vibrancy 桥 fire-and-forget，错误只记日志），auto 只覆盖拒绝边界+存活
  *       读回，正向生效=manual §十九视觉行（S1-054..056 同族登记 partialAuto 但
