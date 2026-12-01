@@ -6,7 +6,7 @@ use super::{get_app, Target};
 use crate::{
   helpers::app_paths::Dirs,
   helpers::{
-    config::{get_config as get_tauri_config, Config},
+    config::{get_config as get_tauri_config, Color, Config},
     template::JsonMap,
   },
   interface::AppInterface,
@@ -260,6 +260,24 @@ fn exec(
       let (background_color_set, background_color) = window_background_color(&tauri_config);
       map.insert("window-background-color-set", background_color_set);
       map.insert("window-background-color", background_color);
+      // System-bar icon/text color derived from the same background's
+      // luminance (issue Eulogizethesun/tauri#224 / C96) - see
+      // system_bar_content_color() below. The bar backgrounds stay
+      // transparent; only the content color is derived.
+      map.insert(
+        "system-bar-content-color",
+        system_bar_content_color(&tauri_config),
+      );
+
+      // Entry module.json5 requestPermissions, PER FORM (review tauri#262
+      // item 5): a configured form's list replaces that form's scaffold
+      // baseline wholesale (issue Eulogizethesun/tauri#220) — pre-serialized
+      // JSON like `form-device-types` so the triple-brace renders it
+      // verbatim; unset config (whole field, or that form's key) leaves that
+      // form's baseline untouched. Injected per form in the entry render
+      // loop (project.rs), not into the global map.
+      let (mobile_request_permissions, desktop_request_permissions) =
+        entry_request_permissions(&tauri_config)?;
 
       let detected_plugins =
         super::open_harmony::plugins::detect_all_plugins(dirs.tauri).unwrap_or_default();
@@ -297,6 +315,8 @@ fn exec(
         plugin_metadata.clone(),
         &mobile_device_types_str,
         &desktop_device_types_str,
+        mobile_request_permissions.as_deref(),
+        desktop_request_permissions.as_deref(),
       )?;
 
       if !plugin_metadata.is_empty() {
@@ -319,6 +339,17 @@ fn exec(
   Ok(app)
 }
 
+/// First window's configured `background_color` (RGBA), the shared input for
+/// both the first-frame window background and the system-bar content color
+/// derivations (issue Eulogizethesun/tauri#224 / C96).
+fn first_window_background_color(tauri_config: &Config) -> Option<Color> {
+  tauri_config
+    .app
+    .windows
+    .first()
+    .and_then(|w| w.background_color)
+}
+
 /// Renders tauri.conf's first `app.windows` `background_color` as the OHOS
 /// `#AARRGGBB` value of the `window-background-color` template variable: the
 /// EntryAbility.ets.hbs templates apply it to the window layer in
@@ -334,11 +365,7 @@ fn exec(
 /// background and breaks dark mode. Alpha is passed through unclamped -
 /// window-layer alpha semantics are the OS's, same as the webview layer's.
 fn window_background_color(tauri_config: &Config) -> (bool, String) {
-  tauri_config
-    .app
-    .windows
-    .first()
-    .and_then(|w| w.background_color)
+  first_window_background_color(tauri_config)
     .map(|c| {
       (
         true,
@@ -346,6 +373,71 @@ fn window_background_color(tauri_config: &Config) -> (bool, String) {
       )
     })
     .unwrap_or_else(|| (false, String::new()))
+}
+
+/// Perceptual luma of an RGBA color in `[0, 1]` (ITU-R BT.601 coefficients).
+/// Alpha is ignored: the derivation targets the opaque page background the
+/// bars sit on, and a translucent configured background has no single
+/// underlying color to composite over.
+fn srgb_luma(color: Color) -> f64 {
+  (0.299 * color.0 as f64 + 0.587 * color.1 as f64 + 0.114 * color.2 as f64) / 255.0
+}
+
+/// Derives the `system-bar-content-color` template variable: the
+/// EntryAbility.ets.hbs templates keep the status/navigation bar backgrounds
+/// transparent (the window background and theme show through) and set only
+/// the bar icon/text color, derived from tauri.conf's first `app.windows`
+/// `background_color` so it stays readable on the page background (issue
+/// Eulogizethesun/tauri#224 / C96): bright background -> dark content
+/// (`#FF000000`), dark background -> light content (`#FFFFFFFF`). When no
+/// background is configured the light-theme default (dark content,
+/// `#FF000000`) is used - matching the theme-following bar behavior of the
+/// unset case instead of guessing a theme we don't read.
+///
+/// Retained gap (pre-existing, disclosed not fixed): this is a
+/// generation-time value baked into the template, and the runtime theme
+/// chain has no SystemBarProperties update, so the bar content color does
+/// not follow OHOS dark mode / `setTheme` switches. With no
+/// `background_color` configured, the dark-content default can end up on a
+/// dark-mode bar background (the transparent bars let the dark theme show
+/// through) with reduced contrast until the app sets the color itself.
+fn system_bar_content_color(tauri_config: &Config) -> String {
+  let bright = first_window_background_color(tauri_config)
+    .map(|c| srgb_luma(c) > 0.5)
+    .unwrap_or(true);
+  if bright {
+    "#FF000000".into()
+  } else {
+    "#FFFFFFFF".into()
+  }
+}
+
+/// Renders the configured `bundle.openHarmony.requestPermissions` PER FORM
+/// (review tauri#262 item 5) as the pre-serialized JSON strings of the
+/// `form-request-permissions` template variable: `(mobile, desktop)`, each
+/// `Some(validated JSON)` only when that form is configured, `None` when the
+/// field — or that form's key — is unset (the entry module.json5 templates
+/// keep that form's scaffold baseline, issue Eulogizethesun/tauri#220). Each
+/// form's list is validated and normalized to the OS object elements by the
+/// same helper the build-time rewrite uses.
+fn entry_request_permissions(
+  tauri_config: &Config,
+) -> crate::Result<(Option<String>, Option<String>)> {
+  let per_form = tauri_config
+    .bundle
+    .open_harmony
+    .request_permissions
+    .as_ref();
+  let render = |list: Option<&[tauri_utils::config::OhosRequestPermission]>| match list {
+    Some(permissions) => {
+      super::open_harmony::plugins::request_permissions_json(permissions).map(Some)
+    }
+    None => Ok(None),
+  };
+  Ok((
+    render(per_form.and_then(|p| p.mobile.as_deref()))?,
+    render(per_form.and_then(|p| p.desktop.as_deref()))?,
+  ))
 }
 
 pub(crate) fn handlebars(app: &App) -> (Handlebars<'static>, JsonMap) {
@@ -648,7 +740,7 @@ mod tests {
       let mut h = handlebars::Handlebars::new();
       h.register_escape_fn(handlebars::no_escape);
       h.register_template_string("entry", tpl).unwrap();
-      let data = serde_json::json!({"window-background-color-set": true, "window-background-color": "#FF102030"});
+      let data = serde_json::json!({"window-background-color-set": true, "window-background-color": "#FF102030", "system-bar-content-color": "#FF000000"});
       let out = h.render("entry", &data).unwrap();
       assert!(
         out.contains("setWindowBackgroundColor('#FF102030')"),
@@ -658,13 +750,25 @@ mod tests {
         out.contains("setWindowContainerColor('#FF102030', '#FF102030')"),
         "{form}: container color call not rendered as expected"
       );
+      assert!(
+        out.contains("statusBarContentColor: '#FF000000'")
+          && out.contains("navigationBarContentColor: '#FF000000'"),
+        "{form}: derived system-bar content color not rendered"
+      );
+      // The bar backgrounds stay transparent regardless of the derivation -
+      // only the content color flips.
+      assert!(
+        out.contains("statusBarColor: '#00000000'")
+          && out.contains("navigationBarColor: '#00000000'"),
+        "{form}: transparent bar backgrounds must be kept"
+      );
       // Unset background: the background calls are skipped entirely (an
       // unconditional call pins the title bar and breaks dark mode), while
       // the system-bar setup must survive the skip.
       let unset = h
         .render(
           "entry",
-          &serde_json::json!({"window-background-color-set": false, "window-background-color": ""}),
+          &serde_json::json!({"window-background-color-set": false, "window-background-color": "", "system-bar-content-color": "#FFFFFFFF"}),
         )
         .unwrap();
       assert!(
@@ -679,6 +783,182 @@ mod tests {
         unset.contains("setWindowSystemBarProperties"),
         "{form}: system bar setup must survive the background skip"
       );
+    }
+  }
+
+  #[test]
+  fn system_bar_content_color_is_dark_on_a_bright_background() {
+    let white = config_from(
+      r##"{"identifier":"com.example.test","app":{"windows":[{"label":"main","backgroundColor":"#FFFFFF"}]}}"##,
+    );
+    assert_eq!(system_bar_content_color(&white), "#FF000000");
+    // The OS light-theme default tone: still bright enough for dark content.
+    let light = config_from(
+      r##"{"identifier":"com.example.test","app":{"windows":[{"label":"main","backgroundColor":{"red":240,"green":240,"blue":240,"alpha":255}}]}}"##,
+    );
+    assert_eq!(system_bar_content_color(&light), "#FF000000");
+  }
+
+  #[test]
+  fn system_bar_content_color_is_light_on_a_dark_background() {
+    // The OS dark-theme default tone.
+    let dark = config_from(
+      r##"{"identifier":"com.example.test","app":{"windows":[{"label":"main","backgroundColor":"#1A1A1A"}]}}"##,
+    );
+    assert_eq!(system_bar_content_color(&dark), "#FFFFFFFF");
+    // The scaffold's historical hardcoded black: dark enough for light
+    // content (the old template's #FF000000 content on a black page was
+    // invisible - that contrast bug is what the derivation fixes).
+    let black = config_from(
+      r##"{"identifier":"com.example.test","app":{"windows":[{"label":"main","backgroundColor":{"red":0,"green":0,"blue":0,"alpha":255}}]}}"##,
+    );
+    assert_eq!(system_bar_content_color(&black), "#FFFFFFFF");
+  }
+
+  #[test]
+  fn system_bar_content_color_defaults_to_dark_content_when_unset() {
+    // Unconfigured: keep the light-theme default (dark content) - the
+    // template's pre-#224 behavior - instead of guessing a theme we don't
+    // read.
+    let unconfigured =
+      config_from(r##"{"identifier":"com.example.test","app":{"windows":[{"label":"main"}]}}"##);
+    assert_eq!(system_bar_content_color(&unconfigured), "#FF000000");
+    let no_windows = config_from(r##"{"identifier":"com.example.test","app":{}}"##);
+    assert_eq!(system_bar_content_color(&no_windows), "#FF000000");
+  }
+
+  #[test]
+  fn entry_request_permissions_serializes_the_configured_list() {
+    // Issue Eulogizethesun/tauri#220: the configured list is pre-serialized
+    // (compact JSON, same shape the OS expects) for the template's
+    // triple-brace. Per-form (review tauri#262 item 5): each configured form
+    // returns its own list; the unconfigured form returns None.
+    let config = config_from(
+      r##"{"identifier":"com.example.test","bundle":{"openHarmony":{"requestPermissions":{
+        "mobile":[
+          "ohos.permission.INTERNET",
+          {"name":"ohos.permission.READ_PASTEBOARD","reason":"$string:reason_clipboard","usedScene":{"abilities":["EntryAbility"],"when":"inuse"}}
+        ],
+        "desktop":["ohos.permission.INTERNET"]
+      }}}}"##,
+    );
+    let (mobile, desktop) = entry_request_permissions(&config).unwrap();
+    assert_eq!(
+      mobile.as_deref(),
+      Some(
+        r#"[{"name":"ohos.permission.INTERNET"},{"name":"ohos.permission.READ_PASTEBOARD","reason":"$string:reason_clipboard","usedScene":{"abilities":["EntryAbility"],"when":"inuse"}}]"#
+      )
+    );
+    assert_eq!(
+      desktop.as_deref(),
+      Some(r#"[{"name":"ohos.permission.INTERNET"}]"#)
+    );
+  }
+
+  #[test]
+  fn entry_request_permissions_fails_fast_on_non_ohos_names() {
+    let config = config_from(
+      r##"{"identifier":"com.example.test","bundle":{"openHarmony":{"requestPermissions":{"desktop":["android.permission.INTERNET"]}}}}"##,
+    );
+    let err = entry_request_permissions(&config).unwrap_err().to_string();
+    assert!(
+      err.contains("android.permission.INTERNET"),
+      "error must name the offending value: {err}"
+    );
+  }
+
+  #[test]
+  fn entry_request_permissions_is_unset_when_not_configured() {
+    // Unset: the scaffold baseline stays - the template keeps its own block.
+    let config = config_from(r##"{"identifier":"com.example.test"}"##);
+    assert_eq!(
+      entry_request_permissions(&config).unwrap(),
+      (None::<String>, None::<String>)
+    );
+    // The field set but this form's key unset: that form keeps its baseline
+    // too (review tauri#262 item 5 - per-form replace, per-form keep).
+    let config = config_from(
+      r##"{"identifier":"com.example.test","bundle":{"openHarmony":{"requestPermissions":{"desktop":["ohos.permission.INTERNET"]}}}}"##,
+    );
+    let (mobile, desktop) = entry_request_permissions(&config).unwrap();
+    assert_eq!(
+      mobile, None,
+      "an unconfigured mobile form must keep its scaffold baseline"
+    );
+    assert!(desktop.is_some());
+  }
+
+  #[test]
+  fn ohos_entry_module_json5_templates_render_request_permissions() {
+    // End-to-end with the real template files: both render forms (configured
+    // list / unset baseline) must produce JSON5 the build's module.json5
+    // rewrite can parse. The two files differ outside this block on purpose
+    // (abilityStage/launchType), so each is rendered with its own form name.
+    let tpls = [
+      (
+        "mobile",
+        include_str!("../../templates/mobile/open-harmony/entry_mobile/src/main/module.json5"),
+      ),
+      (
+        "desktop",
+        include_str!("../../templates/mobile/open-harmony/entry_desktop/src/main/module.json5"),
+      ),
+    ];
+    for (form, tpl) in tpls {
+      let mut h = handlebars::Handlebars::new();
+      h.register_escape_fn(handlebars::no_escape);
+      h.register_template_string("module", tpl).unwrap();
+
+      // Configured: the list replaces the scaffold baseline wholesale.
+      let configured = h
+        .render(
+          "module",
+          &serde_json::json!({
+            "form": form,
+            "form-device-types": r#"["phone","tablet"]"#,
+            "form-request-permissions-set": true,
+            "form-request-permissions": r#"[{"name":"ohos.permission.INTERNET"},{"name":"ohos.permission.READ_PASTEBOARD","reason":"$string:reason_clipboard","usedScene":{"abilities":["EntryAbility"],"when":"inuse"}}]"#,
+          }),
+        )
+        .unwrap();
+      let doc: serde_json::Value =
+        json5::from_str(&configured).unwrap_or_else(|e| panic!("{form}: {e}: {configured}"));
+      let list = doc["module"]["requestPermissions"].as_array().unwrap();
+      assert_eq!(
+        list.len(),
+        2,
+        "{form}: baseline must be replaced: {configured}"
+      );
+      assert_eq!(list[0]["name"], "ohos.permission.INTERNET");
+      assert_eq!(list[1]["usedScene"]["when"], "inuse");
+      assert!(
+        !configured.contains("PUBLISH_AGENT_REMINDER"),
+        "{form}: baseline entries must not survive the configured render"
+      );
+
+      // Unset: the baseline survives, including the desktop-only conditional.
+      let unset = h
+        .render(
+          "module",
+          &serde_json::json!({
+            "form": form,
+            "form-device-types": r#"["phone","tablet"]"#,
+            "form-request-permissions-set": false,
+            "form-request-permissions": "",
+          }),
+        )
+        .unwrap();
+      let doc: serde_json::Value =
+        json5::from_str(&unset).unwrap_or_else(|e| panic!("{form}: {e}: {unset}"));
+      let list = doc["module"]["requestPermissions"].as_array().unwrap();
+      assert!(
+        list
+          .iter()
+          .any(|p| p["name"] == "ohos.permission.PUBLISH_AGENT_REMINDER"),
+        "{form}: baseline entries must survive the unset render: {unset}"
+      );
+      let has_print = list.iter().any(|p| p["name"] == "ohos.permission.PRINT");
+      assert_eq!(has_print, form == "desktop", "{form}: desktop conditional");
     }
   }
 }

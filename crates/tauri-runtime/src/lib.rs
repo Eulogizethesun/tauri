@@ -365,6 +365,40 @@ pub trait RuntimeHandle<T: UserEvent>: Debug + Clone + Send + Sync + Sized + 'st
   /// Sets the app theme.
   fn set_theme(&self, theme: Option<Theme>);
 
+  /// Sets the app theme and hands the runtime a receipt closure that reports
+  /// whether the change actually applied.
+  ///
+  /// The receipt is fired at most once with the verdict of the theme change:
+  /// `true` applied, `false` failed (the theme override has already been
+  /// rolled back to follow the system theme by the time the receipt fires).
+  /// A dispatch failure or a closing event loop can drop the receipt without
+  /// firing it — the dropped closure also drops the command side's oneshot
+  /// sender, so its awaiting receiver resolves immediately (the
+  /// dropped-channel arm, legacy fire-and-forget semantics). Only a receipt
+  /// that stays ALIVE without ever delivering a verdict keeps the awaiting
+  /// command side waiting until its timeout arm.
+  ///
+  /// The default implementation forwards to [`RuntimeHandle::set_theme`] and
+  /// fires the receipt with `true` right away. `true` there only means the
+  /// theme change was ACCEPTED by the runtime: on runtimes whose
+  /// [`RuntimeHandle::set_theme`] merely enqueues a message (wry on the
+  /// desktop is fire-and-forget through the event loop), the change has not
+  /// necessarily been applied yet when the receipt fires — fire-and-forget
+  /// semantics, matching the previous behavior of the JS `setTheme` caller
+  /// on those platforms.
+  ///
+  /// The closure MUST swallow its own send failure: the awaiting command side
+  /// times out and drops its receiver, which is a normal, non-fatal outcome.
+  fn set_theme_with_receipt(
+    &self,
+    theme: Option<Theme>,
+    receipt: Box<dyn FnOnce(bool) + Send + 'static>,
+  ) -> Result<()> {
+    self.set_theme(theme);
+    receipt(true);
+    Ok(())
+  }
+
   /// Shows the application, but does not automatically focus it.
   #[cfg(target_os = "macos")]
   #[cfg_attr(docsrs, doc(cfg(target_os = "macos")))]
