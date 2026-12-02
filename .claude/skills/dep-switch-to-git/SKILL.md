@@ -555,7 +555,7 @@ to:   // `allBridgePlugins` is exported by `@ylong-rs/ohrs-ability` and covers e
 - **包名=导入名**：ArkTS 按包名解析 import——oh-package.json5 的依赖键与 EntryAbility 的 import 来源必须同名且**同步翻转**，只改一边 = ArkTS 编译失败。
 - **版本必须钉 OHPM 已上架版本，且 ≥ beta.2**：当前模板 import `allBridgePlugins` 聚合导出（openharmony-ability `package/index.ets` → `src/main/ets/plugins/all.ets`），该导出 9 月的 beta.1 **没有**。旧 ohdev-git tip（46a19d8d）模板用 17 个逐插件符号+beta.1 成立；模板形态已演化成聚合式，钉 beta.1 会编译失败。因此**发布 `@ylong-rs/ohrs-ability@1.0.0-beta.2` 到 OHPM 是本模板形态的硬前置**（流程见 tauri-ohos-publish skill）；beta.2 过审上架前（约 1-3 工作日），fresh init 工程的 `ohpm install` 会因版本不存在而失败。
 - **不动的东西**：两份模板的 `oh-package-lock.json5`（stale lock 随发布，旧 tip 先例）；`crates/tauri-cli/src/mobile/open_harmony/plugins.rs` 里的 8+ 处 `'@ohos-rs/ability'` 字符串——那是 "predates 旧工程" 回填通道的定位器，只服务缺 import/bridgePlugins 数组的历史工程，新脚手架经 `allBridgePlugins` 自注册不走它（1106 真机 demo 已证该 warn 路径无害）；`"@tauri/app": "file:../tauri"` 行——该目录由 CLI 构建期生成（`.tauri/` 运行时 HAR），不是模板变量指向的本地路径。
-- **翻转后 `{{{ability-har-rel}}}` 模板变量不再被消费**：`project.rs`（L97/L113）仍计算并注入 map，handlebars 忽略未用变量，无害，不需要改 CLI。
+- **翻转后 `{{{ability-har-rel}}}` 模板变量不再被消费**：`project.rs`（L99/L115）仍计算并注入 map，handlebars 忽略未用变量，无害，不需要改 CLI。
 - **反向切换**（回 ohdev / path 模式）须将 4 文件原样翻回 `file: + @ohos-rs/ability`，见 dep-switch-to-path skill 同名节。
 
 ### Step 3: 验证

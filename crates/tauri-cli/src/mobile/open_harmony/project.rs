@@ -28,6 +28,8 @@ pub fn gen(
   skip_targets_install: bool,
   mobile_device_types: &str,
   desktop_device_types: &str,
+  mobile_request_permissions: Option<&str>,
+  desktop_request_permissions: Option<&str>,
 ) -> Result<()> {
   if !skip_targets_install {
     let installed_targets =
@@ -139,10 +141,13 @@ pub fn gen(
 
   // Render each entry module subtree with its form-specific data so hvigorfile.ts
   // bakes the right `OHOS_DEVICE_TYPE` and module.json5 gets the right deviceTypes
-  // subset (conf `deviceTypes` ∩ that form's device classes).
-  for (form, device_types) in [
-    ("mobile", mobile_device_types),
-    ("desktop", desktop_device_types),
+  // subset (conf `deviceTypes` ∩ that form's device classes). The
+  // requestPermissions pair is per-form too (review tauri#262 item 5): each
+  // form gets its own configured list, or keeps its scaffold baseline when
+  // that form is unconfigured.
+  for (form, device_types, request_permissions) in [
+    ("mobile", mobile_device_types, mobile_request_permissions),
+    ("desktop", desktop_device_types, desktop_request_permissions),
   ] {
     let module = format!("entry_{form}");
     let mut entry_data = map.inner().clone();
@@ -150,6 +155,14 @@ pub fn gen(
     entry_data.insert(
       "form-device-types".into(),
       serde_json::Value::String(device_types.into()),
+    );
+    entry_data.insert(
+      "form-request-permissions-set".into(),
+      serde_json::Value::Bool(request_permissions.is_some()),
+    );
+    entry_data.insert(
+      "form-request-permissions".into(),
+      serde_json::Value::String(request_permissions.unwrap_or_default().into()),
     );
     let entry_dir = TEMPLATE_DIR
       .get_dir(&module)
@@ -183,6 +196,8 @@ pub fn gen_with_plugins(
   plugin_metadata: Vec<PluginMeta>,
   mobile_device_types: &str,
   desktop_device_types: &str,
+  mobile_request_permissions: Option<&str>,
+  desktop_request_permissions: Option<&str>,
 ) -> Result<()> {
   if !plugin_metadata.is_empty() {
     let plugin_list: Vec<serde_json::Value> = plugin_metadata
@@ -205,6 +220,8 @@ pub fn gen_with_plugins(
     skip_targets_install,
     mobile_device_types,
     desktop_device_types,
+    mobile_request_permissions,
+    desktop_request_permissions,
   )
 }
 
@@ -300,13 +317,41 @@ fn find_owning_workspace_manifest(tauri_dir: &Path, doc: &DocumentMut) -> Option
 struct OhosCargoInjectionReport {
   added_dependencies: Vec<&'static str>,
   added_patch: Option<String>,
+  /// `(existing, computed)` when the manifest already carries an
+  /// `openharmony-ability` patch whose path differs from the one this run
+  /// would have computed (e.g. `OHOS_ABILITY_HAR` moved, or the sibling
+  /// checkout is discovered through a different ancestor). The exists-skip
+  /// keeps the existing entry silently by contract; this is the one piece of
+  /// divergence that skip can hide, so the caller surfaces it.
+  patch_path_divergence: Option<(String, String)>,
+}
+
+/// The `path` value of an existing `[patch.crates-io] openharmony-ability`
+/// entry, whichever of the valid TOML spellings it uses (bare string, inline
+/// table, or full table). Backslashes are normalized so a hand-written
+/// Windows path compares equal to the computed forward-slash one.
+fn existing_patch_path(item: &Item) -> Option<String> {
+  match item {
+    Item::Value(Value::String(s)) => Some(s.value().replace('\\', "/")),
+    Item::Value(Value::InlineTable(t)) => t
+      .get("path")
+      .and_then(|v| v.as_str())
+      .map(|s| s.replace('\\', "/")),
+    Item::Table(t) => t
+      .get("path")
+      .and_then(|v| v.as_str())
+      .map(|s| s.replace('\\', "/")),
+    _ => None,
+  }
 }
 
 /// Pure TOML-merge half of [`inject_ohos_cargo_dependencies`] (no I/O), split
 /// out so the merge semantics are unit-testable: inject the missing
 /// `[target.'cfg(target_env = "ohos")'.dependencies]` keys and, when
 /// `ability_patch_path` is given, the `[patch.crates-io]` entry pinning
-/// `openharmony-ability` to it. Existing entries are never rewritten.
+/// `openharmony-ability` to it. Existing entries are never rewritten; a
+/// pre-existing patch whose path differs from the computed one is reported as
+/// [`OhosCargoInjectionReport::patch_path_divergence`] for the caller to log.
 fn apply_ohos_cargo_dependencies(
   mut doc: DocumentMut,
   ability_patch_path: Option<&str>,
@@ -331,6 +376,7 @@ fn apply_ohos_cargo_dependencies(
   }
 
   let mut added_patch = None;
+  let mut patch_path_divergence = None;
   if let Some(patch_path) = ability_patch_path {
     let patch = implicit_table_entry(root, "patch")?;
     let crates_io = explicit_table_entry(patch, "crates-io")?;
@@ -340,6 +386,11 @@ fn apply_ohos_cargo_dependencies(
       definition.get_or_insert("path", patch_path.to_string());
       *item = Item::Value(Value::InlineTable(definition));
       added_patch = Some(patch_path.to_string());
+    } else if let Some(existing) = existing_patch_path(item) {
+      let computed = patch_path.replace('\\', "/");
+      if existing != computed {
+        patch_path_divergence = Some((existing, computed));
+      }
     }
   }
 
@@ -348,6 +399,7 @@ fn apply_ohos_cargo_dependencies(
     OhosCargoInjectionReport {
       added_dependencies,
       added_patch,
+      patch_path_divergence,
     },
   ))
 }
@@ -434,6 +486,17 @@ fn inject_ohos_cargo_dependencies(tauri_dir: &Path, ability_crate: Option<&Path>
   }
 
   let (updated, report) = apply_ohos_cargo_dependencies(doc, patch_path.as_deref())?;
+
+  if let Some((existing, computed)) = &report.patch_path_divergence {
+    log::warn!(
+      "[patch.crates-io] openharmony-ability already points at `{existing}` in {} while \
+       the discovered sibling checkout is `{computed}` (OHOS_ABILITY_HAR moved, or the \
+       checkout is found through a different ancestor). The existing entry was kept — \
+       if cargo resolves two crate instances or the wrong source, update the patch \
+       path to `{computed}` and re-run init",
+      manifest_path.display()
+    );
+  }
 
   if report.added_dependencies.is_empty() && report.added_patch.is_none() {
     return Ok(());
@@ -596,5 +659,32 @@ mod tests {
     assert!(report.added_patch.is_none());
     assert!(updated.contains("../my-fork/crates/ability"));
     assert!(!updated.contains("../../openharmony-ability/crates/ability"));
+    // the silent skip still surfaces the divergence for the caller to log
+    assert_eq!(
+      report.patch_path_divergence,
+      Some((
+        "../my-fork/crates/ability".into(),
+        "../../openharmony-ability/crates/ability".into()
+      ))
+    );
+  }
+
+  #[test]
+  fn keeps_an_existing_patch_without_divergence_noise() {
+    // same path, different spelling: backslashes normalize to the computed
+    // forward-slash form, so no divergence is reported (TOML literal string,
+    // so the backslashes are plain separators, not escapes)
+    let manifest = concat!(
+      "[package]\nname = \"app\"\n\n",
+      "[patch.crates-io]\nopenharmony-ability = { path = '..\\openharmony-ability\\crates\\ability' }\n",
+    );
+    let (_, report) = apply_ohos_cargo_dependencies(
+      manifest.parse().unwrap(),
+      Some("../openharmony-ability/crates/ability"),
+    )
+    .unwrap();
+
+    assert!(report.added_patch.is_none());
+    assert_eq!(report.patch_path_divergence, None);
   }
 }

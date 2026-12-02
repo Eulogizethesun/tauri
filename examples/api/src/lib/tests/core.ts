@@ -1,11 +1,11 @@
-import { skip, skipOnMobile, ohosSdkApiVersion, type TestCase } from '../test-runner';
+import { skip, skipOnMobile, skipUnlessOhos, isOhos, ohosSdkApiVersion, type TestCase } from '../test-runner';
 import { invoke, Channel, Resource } from '@tauri-apps/api/core';
-import { emit, listen, once } from '@tauri-apps/api/event';
-import { getVersion } from '@tauri-apps/api/app';
-import { getCurrentWindow, currentMonitor, cursorPosition, Effect, PhysicalPosition, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
+import { emit, listen, once, emitTo } from '@tauri-apps/api/event';
+import { getVersion, getName, getTauriVersion, getIdentifier, getBundleType, defaultWindowIcon, supportsMultipleWindows, setDockVisibility, hide as appHide, show as appShow } from '@tauri-apps/api/app';
+import { getCurrentWindow, currentMonitor, cursorPosition, availableMonitors, getAllWindows, primaryMonitor, Effect, PhysicalPosition, LogicalPosition, LogicalSize, PhysicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWebview, Webview } from '@tauri-apps/api/webview';
-import { appCacheDir } from '@tauri-apps/api/path';
+import { appCacheDir, basename, dirname, extname, isAbsolute, normalize, resolve, appConfigDir, appLocalDataDir, appLogDir, audioDir, configDir, dataDir, documentDir, downloadDir, pictureDir, tempDir, runtimeDir } from '@tauri-apps/api/path';
 
 // Helper to test custom protocol using iframe
 function testCustomProtocol(url: string): Promise<{ ok: boolean; error?: string }> {
@@ -36,6 +36,31 @@ function testCustomProtocol(url: string): Promise<{ ok: boolean; error?: string 
 
 function assert(condition: boolean, msg: string) {
   if (!condition) throw new Error(msg);
+}
+
+// C1b 目录 API 形态断言（SOW §三 S3-048~S3-058，2026-11-10）：
+// 通用腿=非空+绝对路径；OHOS el2 形态腿=严格尾部断言。JS 层（plugin:path 经
+// ArkTS Context）返回模块级形态 el2/base/haps/<module>/<tail>——2026-11-10 真机
+// 勘误：首版按 crates/tauri/src/path/ohos.rs 的 bundle 级形态写期望，实测 10/10
+// 带 haps/entry_desktop 模块段（与 appCacheDir 模块级路径陷阱同源，Rust/物理侧
+// 才是 bundle 级）；模块段按可选处理（bundle 级/模块级两形态皆合法），尾部严格。
+const OHOS_EL2_BASE = '/data/storage/el2/base/';
+
+async function assertDirPath(dir: string, ohosSuffix: string, apiName: string): Promise<void> {
+  assert(typeof dir === 'string' && dir.length > 0, `${apiName}: expected non-empty path, got "${dir}"`);
+  assert((await isAbsolute(dir)) === true, `${apiName}: path should be absolute, got "${dir}"`);
+  if (dir.startsWith(OHOS_EL2_BASE)) {
+    let tail = dir.slice(OHOS_EL2_BASE.length);
+    if (tail.startsWith('haps/')) {
+      const moduleEnd = tail.indexOf('/', 'haps/'.length);
+      assert(moduleEnd > 0, `${apiName}: malformed haps module segment, got "${dir}"`);
+      tail = tail.slice(moduleEnd + 1);
+    }
+    assert(
+      tail === ohosSuffix,
+      `${apiName}: OHOS el2 form should be base/[haps/<module>/]${ohosSuffix}, got "${dir}"`
+    );
+  }
 }
 
 // Probe IPC response routing into a same-origin iframe child frame.
@@ -359,22 +384,28 @@ function waitForWebviewCreated(child: Webview, what: string): Promise<void> {
 }
 
 export const coreTests: TestCase[] = [
-  // OHOS version info (prints to console on OHOS, skipped on other platforms)
+  // OHOS version info (asserts on OHOS; the command-missing case on other
+  // builds is an honest skip — review tauri#262 item 12: the old empty catch
+  // swallowed assertion failures together with command-missing errors, so a
+  // wrong version silently passed)
   {
     name: '@tauri-apps/ohos.versionInfo',
     category: 'auto',
     async fn() {
+      let info: { sdkApiVersion: number; distributionApiVersion: number };
       try {
-        const info = await invoke<{
+        info = await invoke<{
           sdkApiVersion: number;
           distributionApiVersion: number;
         }>('get_ohos_version_info');
-        console.log(`[OHOS Version] sdk_api=${info.sdkApiVersion}, distribution_api=${info.distributionApiVersion}`);
-        assert(info.sdkApiVersion >= 12, `sdkApiVersion should be >= 12, got ${info.sdkApiVersion}`);
-        assert(info.distributionApiVersion > 0, `distributionApiVersion should be > 0, got ${info.distributionApiVersion}`);
-      } catch {
-        // Not on OHOS — command doesn't exist, skip silently
+      } catch (e) {
+        // The command only exists in OHOS builds — on anything else skip
+        // with the reason, never a silent pass.
+        skip(`get_ohos_version_info unavailable (non-OHOS build?): ${String(e)}`);
       }
+      console.log(`[OHOS Version] sdk_api=${info.sdkApiVersion}, distribution_api=${info.distributionApiVersion}`);
+      assert(info.sdkApiVersion >= 12, `sdkApiVersion should be >= 12, got ${info.sdkApiVersion}`);
+      assert(info.distributionApiVersion > 0, `distributionApiVersion should be > 0, got ${info.distributionApiVersion}`);
     },
   },
 
@@ -385,6 +416,113 @@ export const coreTests: TestCase[] = [
     async fn() {
       const version = await getVersion();
       assert(typeof version === 'string' && version.length > 0, `expected non-empty string, got "${version}"`);
+    },
+  },
+
+  // @tauri-apps/api/app 应用信息（C1b 新断言批，SOW §三 S3-003~S3-008/S3-011/S3-012，2026-11-10）。
+  // 契约依据 crates/tauri/src/app/plugin.rs：getBundleType=null（HAP 不在 BundleType 枚举，
+  // bundler 二进制补丁不触及 ohos 构建）；app.hide/show 与 setDockVisibility 在非 macOS
+  // 全为 no-op 返回 Ok（cfg 门，与 #237 窗口级契约拒绝是不同形态）。
+  {
+    name: '@tauri-apps/api/app.getName',
+    category: 'auto',
+    async fn() {
+      const name = await getName();
+      assert(typeof name === 'string' && name.length > 0, `expected non-empty app name, got "${name}"`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/app.getTauriVersion',
+    category: 'auto',
+    async fn() {
+      const v = await getTauriVersion();
+      assert(/^\d+\.\d+\.\d+/.test(String(v)), `expected semantic version string, got "${v}"`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/app.getIdentifier',
+    category: 'auto',
+    async fn() {
+      const id = await getIdentifier();
+      assert(typeof id === 'string' && id.length > 0, `expected non-empty identifier, got "${id}"`);
+      assert(/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(id), `identifier should be dotted reverse-domain form, got "${id}"`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/app.getBundleType',
+    category: 'auto',
+    async fn() {
+      // d.ts 签名是 Promise<BundleType>，Rust 侧返回 Option——OHOS 未走桌面
+      // bundler 补丁，__TAURI_BUNDLE_TYPE 保持 UNK → null 是平台预期值。
+      const t = await getBundleType();
+      const enumValues = ['nsis', 'msi', 'deb', 'rpm', 'appimage', 'app'];
+      assert(
+        t === null || enumValues.includes(t as never),
+        `expected null (OHOS) or a BundleType enum value, got "${t}"`
+      );
+    },
+  },
+  {
+    name: '@tauri-apps/api/app.defaultWindowIcon',
+    category: 'auto',
+    async fn() {
+      // 本 app bundle.icon 实配多项，codegen 对所有平台恒产 Some（CachedIcon::new 失败
+      // 等价 generate_context! 编译错误）→ null 只剩运行时/IPC 回归一种来源，直接判失败。
+      const icon = await defaultWindowIcon();
+      assert(icon !== null, 'defaultWindowIcon should resolve to an Image (bundle.icon is configured), got null');
+      assert(typeof icon.rid === 'number' && icon.rid > 0, `expected Image with rid>0, got rid=${icon.rid}`);
+      const size = await icon.size();
+      assert(size.width > 0 && size.height > 0, `icon size should be positive, got ${size.width}x${size.height}`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/app.supportsMultipleWindows',
+    category: 'auto',
+    async fn() {
+      const smw = await supportsMultipleWindows();
+      assert(typeof smw === 'boolean', `expected boolean, got "${smw}"`);
+      // 本套件的 float 子窗/多窗用例依赖真多窗——false 意味着整个多窗族失真。
+      assert(smw === true, `expected true on OHOS (suite depends on sub-windows), got ${smw}`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/app.hide+show (app-level, non-macOS no-op contract)',
+    category: 'auto',
+    timeout: 6000,
+    async fn() {
+      // S3-011：应用级 app_hide/app_show 被 cfg(target_os = "macos") 门住
+      // （app plugin 的 app_hide/app_show 命令体），非 macOS 一律 no-op 返回 Ok。断言=干净 resolve +
+      // 主窗可见性不翻（no-op 实证）。窗口级 hide 的 #237 契约拒绝是另一路径。
+      // macOS 是该契约的例外（review tauri#262 item 18）：appHide 真隐藏全部
+      // 窗口，中态探针在 macOS 上必红——中态断言仅非 macOS 生效。
+      const isMac = navigator.userAgent.includes('Macintosh');
+      const before = await getCurrentWindow().isVisible();
+      await appHide();
+      // R4 #25 中态探针：appHide/appShow 之间窗必须仍可见——只看 before/after
+      // 时「hide 真生效又恢复」与「no-op」读数相同，只有中态读数能抓到真 hide。
+      // 探针前提（披露）：isVisible 镜像的是窗口级可见性；若实现把 app hide 映射
+      // 为 Dock 级/会话级而窗级不动，此断言无法区分两者——那是判据本身的边界，
+      // 不是缺陷。
+      const mid = await getCurrentWindow().isVisible();
+      await appShow();
+      const after = await getCurrentWindow().isVisible();
+      assert(before === true, `main window should be visible before, got ${before}`);
+      if (!isMac) {
+        assert(mid === true, `main window must stay visible between appHide and appShow (non-macOS no-op contract), got ${mid}`);
+      }
+      assert(after === true, `main window should stay visible after appShow (non-macOS no-op contract / macOS restore), got ${after}`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/app.setDockVisibility (non-macOS no-op contract)',
+    category: 'auto',
+    async fn() {
+      // S3-012：set_dock_visibility 在非 macOS 全为 no-op 返回 Ok
+      // （app plugin 的 set_dock_visibility 命令体）。计划稿曾列 manual（判据 dock 图标消失/恢复），
+      // 按源码实证 OHOS 无 macOS 式 Dock、判据定义性不可验——转 auto 契约
+      // 断言（#237 诚实契约先例）：双向调用干净 resolve 即链路验证。
+      await setDockVisibility(false);
+      await setDockVisibility(true);
     },
   },
 
@@ -525,6 +663,26 @@ export const coreTests: TestCase[] = [
       assert(count === 1, `once listener fired ${count} times, expected 1`);
     },
   },
+  {
+    name: '@tauri-apps/api/event.emitTo',
+    category: 'auto',
+    async fn() {
+      // S2-019「定向发送事件」：emitTo 带 EventTarget 对象（非裸字符串标签），
+      // kind='Webview' + 本 webview 标签 → 事件只送目标，本窗 listen 收到且
+      // payload 逐字段相符。kind='Any' 的字符串形式已由既有 emit 用例盖。
+      const label = getCurrentWebview().label;
+      let received: any = null;
+      const unlisten = await listen('sow-emitto-evt', (event) => {
+        received = event.payload;
+      });
+      await emitTo({ kind: 'Webview', label }, 'sow-emitto-evt', { v: 42, tag: 'sow' });
+      await new Promise((r) => setTimeout(r, 100));
+      unlisten();
+      assert(received !== null, 'emitTo target listener did not receive event');
+      assert(received.v === 42 && received.tag === 'sow',
+        `unexpected emitTo payload: ${JSON.stringify(received)}`);
+    },
+  },
 
   // @tauri-apps/api/window
   {
@@ -561,6 +719,305 @@ export const coreTests: TestCase[] = [
       assert(typeof monitor.position.y === 'number', `monitor.position.y should be a number, got ${monitor.position.y}`);
     },
   },
+  {
+    name: '@tauri-apps/api/window.availableMonitors',
+    category: 'auto',
+    async fn() {
+      await skipOnMobile('the availableMonitors window command is upstream cfg(desktop) and absent from the mobile build');
+      // C1a 平移自 cov 层 wox monitors 批（SOW §一 S1-072「获取可用显示器」，2026-11-10）：
+      // 数组形态 + 每项字段断言（wox:65/73 原 Array.isArray 收紧为逐项形态）
+      const monitors = await availableMonitors();
+      assert(Array.isArray(monitors), `availableMonitors should resolve to an array, got: ${monitors}`);
+      assert(monitors.length > 0, `availableMonitors array should be non-empty on a device with a display, got ${monitors.length}`);
+      for (const m of monitors) {
+        assert(typeof m.name === 'string', `monitor.name should be a string, got ${typeof m.name}`);
+        assert(typeof m.size.width === 'number' && m.size.width > 0, `monitor.size.width should be positive, got ${m.size.width}`);
+        assert(typeof m.scaleFactor === 'number' && m.scaleFactor > 0, `monitor.scaleFactor should be positive, got ${m.scaleFactor}`);
+        assert(m.position !== undefined, 'monitor.position should be present');
+      }
+    },
+  },
+
+  // ── C3 批（SOW §一 auto 7 条，2026-11-10）──
+  {
+    name: '@tauri-apps/api/window.primaryMonitor (null-or-valid contract)',
+    category: 'auto',
+    async fn() {
+      await skipOnMobile('the primaryMonitor window command is upstream cfg(desktop) and absent from the mobile build');
+      // S1-073「获取主显示器」：上游 API 契约允许 null，但 OHOS 现实现恒 Some
+      // （tao 双实现均 Some(primary_for_app)，default_display 失败退 0 不返 None）
+      // → 本平台 null 结构性不可达，null 臂收紧为断言失败（与 currentMonitor 同型）。
+      const monitor = await primaryMonitor();
+      assert(monitor !== null && monitor !== undefined, 'primaryMonitor returned null (OHOS always reports a primary monitor)');
+      assert(typeof monitor.size.width === 'number' && monitor.size.width > 0, `monitor.size.width should be positive, got ${monitor.size.width}`);
+      assert(typeof monitor.size.height === 'number' && monitor.size.height > 0, `monitor.size.height should be positive, got ${monitor.size.height}`);
+      assert(typeof monitor.scaleFactor === 'number' && monitor.scaleFactor > 0, `monitor.scaleFactor should be positive, got ${monitor.scaleFactor}`);
+    },
+  },
+  {
+    name: 'window.setTitle+title round-trip',
+    category: 'side-effect',
+    async fn() {
+      await skipOnMobile('the setTitle window command is upstream cfg(desktop) and absent from the mobile build');
+      // S1-029「读取窗口标题」：setTitle 派发（tao set_title→API 15 set_window_title）；
+      // fix 批② 实装 title() cache-on-set 读回（tao 桥无同步查询，set_title 写
+      // app-owned 缓存镜像，title() 读回；从未 set 过=空串保持前行为）→
+      // read===marker 全等断言臂激活；read==='' 仅在缓存未写过时出现（本用例
+      // 前 setTitle 已必然写过 → 空串即回归信号）。曾为披露缺口（getter 恒空串）。
+      const win = getCurrentWindow();
+      const original = await win.title();
+      const marker = 'sow-title-' + Date.now();
+      try {
+        await win.setTitle(marker);
+        await new Promise((r) => setTimeout(r, 300));
+        const read = await win.title();
+        // 无 if 门兜底：read==='' 即缓存从未写过（本用例前置 setTitle 已必然写过），
+        // 空串与旧值都是回归信号，全等断言直接判失败
+        assert(read === marker, `title() should read back "${marker}" after setTitle, got "${read}"`);
+      } finally {
+        try { await win.setTitle(original); } catch { /* restore best-effort */ }
+      }
+    },
+  },
+  {
+    name: '@tauri-apps/api/window.getAllWindows (main + created sub-window)',
+    category: 'side-effect',
+    timeout: 8000,
+    async fn() {
+      await skipOnMobile('the create_borderless_window command is cfg(desktop)-only in cmd.rs');
+      // S1-052「获取所有窗口」：快照含主窗 + 建子窗后长度增长且含新 label + destroy 后回落（无僵尸注册表项）
+      const before = await getAllWindows();
+      assert(Array.isArray(before), `getAllWindows should resolve to array, got ${before}`);
+      assert(before.some((w) => w.label === 'main'), `getAllWindows should contain the 'main' window, got labels: ${before.map((w) => w.label).join(',')}`);
+      const windowId = 'test-float-allwin-' + Date.now();
+      await invoke('create_borderless_window', { windowId });
+      await new Promise((r) => setTimeout(r, 600));
+      const win = await WebviewWindow.getByLabel(windowId);
+      assert(win !== null, `float sub-window "${windowId}" not registered within the 600ms handshake window - creation race`);
+      try {
+        const during = await getAllWindows();
+        assert(during.length >= before.length + 1, `getAllWindows length should grow by >=1 after sub-window creation, before=${before.length} during=${during.length}`);
+        assert(during.some((w) => w.label === windowId), `getAllWindows should contain "${windowId}", got labels: ${during.map((w) => w.label).join(',')}`);
+      } finally {
+        try { await win!.destroy(); } catch { /* cleanup best-effort */ }
+      }
+      let after = await getAllWindows();
+      const deadline = Date.now() + 2000;
+      while (after.some((w) => w.label === windowId) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100));
+        after = await getAllWindows();
+      }
+      assert(!after.some((w) => w.label === windowId), `destroyed window "${windowId}" still listed in getAllWindows 2000ms after destroy - zombie registry entry`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/window.onThemeChanged + setTheme round-trip',
+    category: 'side-effect',
+    timeout: 8000,
+    async fn() {
+      // S1-062「监听主题变化」：onThemeChanged 事件 + setTheme 读回（降级预案：真机红→转 manual）
+      const win = getCurrentWindow();
+      const original = await win.theme();
+      const target = original === 'dark' ? 'light' : 'dark';
+      let event: string | null = null;
+      const unlisten = await win.onThemeChanged(({ payload }) => { event = payload; });
+      try {
+        await win.setTheme(target);
+        await new Promise((r) => setTimeout(r, 800));
+        const read = await win.theme();
+        assert(read === target, `theme() should read back "${target}" after setTheme, got "${read}"`);
+        assert(event === target, `onThemeChanged should fire with "${target}" within 800ms, got ${String(event)}`);
+      } finally {
+        unlisten();
+        try { await win.setTheme(original); } catch { /* restore best-effort */ }
+      }
+    },
+  },
+  {
+    name: 'float sub-window toggleMaximize (isMaximized mirror asserted)',
+    category: 'side-effect',
+    timeout: 10000,
+    async fn() {
+      await skipOnMobile('the create_borderless_window command is cfg(desktop)-only in cmd.rs');
+      // S1-066「切换子窗口最大化」：toggleMaximize → isMaximized 镜像双向
+      // （float maximize 1300004/白条修复的回归臂；主窗 maximize 断言另存于 wops 区）
+      const windowId = 'test-float-tmax-' + Date.now();
+      await invoke('create_borderless_window', { windowId });
+      await new Promise((r) => setTimeout(r, 600));
+      const win = await WebviewWindow.getByLabel(windowId);
+      assert(win !== null, `float sub-window "${windowId}" not registered within the 600ms handshake window - creation race`);
+      try {
+        await win!.toggleMaximize();
+        let max = await win!.isMaximized();
+        const deadline = Date.now() + 2000;
+        while (!max && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 100));
+          max = await win!.isMaximized();
+        }
+        assert(max === true, `float sub-window isMaximized should become true after toggleMaximize(), got ${max}`);
+        await win!.toggleMaximize();
+        let max2 = await win!.isMaximized();
+        const deadline2 = Date.now() + 2000;
+        while (max2 && Date.now() < deadline2) {
+          await new Promise((r) => setTimeout(r, 100));
+          max2 = await win!.isMaximized();
+        }
+        assert(max2 === false, `float sub-window isMaximized should return false after second toggleMaximize(), got ${max2}`);
+      } finally {
+        try { await win!.destroy(); } catch { /* cleanup best-effort */ }
+      }
+    },
+  },
+  {
+    name: 'main window setFullscreen mirror readout (element-fullscreen chain risk#1: isFullscreen after ENTER_IMMERSIVE maximize)',
+    category: 'fsprobe',
+    timeout: 20000,
+    async fn() {
+      await skipOnMobile('the desktop setFullscreen path is maximize(ENTER_IMMERSIVE) + title-bar/Dock hover hiding, a 2in1 desktop form');
+      // Arbitration probe for the automatic element-fullscreen chain (tauri#262
+      // follow-up): tao's set_fullscreen(Some) seeds mirror.fullscreen=true
+      // synchronously (tao window.rs set_fullscreen), then the OS
+      // windowStatusChange backfill (apply_window_status) corrects the bits.
+      // Docs (OS API-behavior changes) say that from API 14
+      // maximize(ENTER_IMMERSIVE) reports MAXIMIZE(2), whose backfill branch
+      // clears the fullscreen bit — so the readout may say "not fullscreen"
+      // while the window IS visually immersive. This probe reads the mirror
+      // on device and records the verdict via console (hilog) evidence; the
+      // asserted contract is only the exit-path consistency. fsOn=true →
+      // readout correct (FULL_SCREEN reported or no backfill); fsOn=false
+      // with maxOn=true → MAXIMIZE(2) backfill cleared it (risk confirmed).
+      const win = getCurrentWindow();
+      await win.setFullscreen(true);
+      const fsImmediate = await win.isFullscreen();
+      await new Promise((r) => setTimeout(r, 1500));
+      const fsOn = await win.isFullscreen();
+      const maxOn = await win.isMaximized();
+      console.log(`[fsprobe] enter immediate: isFullscreen=${fsImmediate}`);
+      console.log(`[fsprobe] enter settled (1.5s): isFullscreen=${fsOn} isMaximized=${maxOn}`);
+      await win.setFullscreen(false);
+      await new Promise((r) => setTimeout(r, 1500));
+      const fsOff = await win.isFullscreen();
+      const maxOff = await win.isMaximized();
+      console.log(`[fsprobe] exit settled (1.5s): isFullscreen=${fsOff} isMaximized=${maxOff}`);
+      assert(fsOff === false, `isFullscreen after setFullscreen(false) should settle to false, got ${fsOff}`);
+      assert(maxOff === false, `isMaximized after setFullscreen(false) should settle to false, got ${maxOff}`);
+    },
+  },
+  {
+    name: 'float sub-window setEnabled (OHOS rejection contract)',
+    category: 'side-effect',
+    timeout: 8000,
+    async fn() {
+      await skipOnMobile('the create_borderless_window command is cfg(desktop)-only in cmd.rs');
+      // OHOS-only contract (review tauri#262 item 18): on desktop platforms
+      // setEnabled succeeds — skip there so this case cannot go red outside
+      // OHOS.
+      await skipUnlessOhos('setEnabled rejects only on OHOS (#225); desktop platforms implement it for real');
+      // S1-067「切换启用状态」：OHOS 契约=setEnabled 显式拒绝（#225：dispatcher
+      // 提前报错而非静默 no-op）；isEnabled 恒 true（is_enabled 无系统态可查）。
+      // 用子窗不用主窗——万一拒绝未发生也不锁死整个 UI。
+      const windowId = 'test-float-enable-' + Date.now();
+      await invoke('create_borderless_window', { windowId });
+      await new Promise((r) => setTimeout(r, 600));
+      const win = await WebviewWindow.getByLabel(windowId);
+      assert(win !== null, `float sub-window "${windowId}" not registered within the 600ms handshake window - creation race`);
+      try {
+        let rejected = false;
+        try {
+          await win!.setEnabled(false);
+        } catch (e) {
+          const msg = String(e);
+          assert(
+            /not supported on OpenHarmony/.test(msg),
+            `setEnabled should reject with the documented contract message, got: ${msg}`,
+          );
+          rejected = true;
+        }
+        assert(rejected, 'setEnabled should reject on OHOS (contract per #225) — a silent success/no-op here is a regression of the honest-error family');
+        assert((await win!.isEnabled()) === true, 'isEnabled should stay true on OHOS (no system enabled/disabled state)');
+      } finally {
+        try { await win!.destroy(); } catch { /* cleanup best-effort */ }
+      }
+    },
+  },
+  {
+    name: '@tauri-apps/api/window.center (float sub-window recenters)',
+    category: 'side-effect',
+    timeout: 8000,
+    async fn() {
+      await skipOnMobile('the create_borderless_window command is cfg(desktop)-only in cmd.rs');
+      // S1-017「窗口居中」：fix 批① 实装 WindowExt::center ohos 覆写
+      // （current_monitor → calculate_window_center_position(work_area 几何)
+      // → set_outer_position，与建窗期 #[cfg(desktop)] centering 同一公式）。
+      // 曾为披露 no-op 契约（默认空实现：位置 40,40 不动）；实装后本用例
+      // 改回几何比对——用 JS Monitor.workArea 复算同一公式，±8 物理px 容差
+      // （整型取整+派发异步），currentMonitor null 时 honest skip。
+      const windowId = 'test-float-center-' + Date.now();
+      await invoke('create_borderless_window', { windowId });
+      await new Promise((r) => setTimeout(r, 600));
+      const win = await WebviewWindow.getByLabel(windowId);
+      assert(win !== null, `float sub-window "${windowId}" not registered within the 600ms handshake window - creation race`);
+      try {
+        await win!.setPosition(new PhysicalPosition(40, 40));
+        await new Promise((r) => setTimeout(r, 300));
+        await win!.center();
+        // 派发生效窗口（center 经 dispatcher 异步移动子窗）
+        await new Promise((r) => setTimeout(r, 800));
+        // currentMonitor 是模块级函数（Window 实例无此方法——首跑 #27 即
+        // "t.currentMonitor is not a function"）；单显示器设备上模块级
+        // currentMonitor 与子窗所在 monitor 同一 workArea。
+        const monitor = await currentMonitor();
+        if (monitor === null) {
+          skip('currentMonitor() returned null on this device — center geometry unjudgeable');
+        }
+        const pos = await win!.outerPosition();
+        const size = await win!.outerSize();
+        const wa = monitor!.workArea;
+        const expectX = Math.round((wa.size.width - size.width) / 2) + wa.position.x;
+        const expectY = Math.round((wa.size.height - size.height) / 2) + wa.position.y;
+        assert(
+          Math.abs(pos.x - expectX) <= 8 && Math.abs(pos.y - expectY) <= 8,
+          `window.center(): position (${pos.x},${pos.y}) ≠ work-area center (${expectX},${expectY}) ±8 physical px — center() not applied or wrong geometry (window ${size.width}×${size.height}, work area ${wa.size.width}×${wa.size.height} @ ${wa.position.x},${wa.position.y})`,
+        );
+      } finally {
+        try { await win!.destroy(); } catch { /* cleanup best-effort */ }
+      }
+    },
+  },
+
+  // ── C3 批（SOW §一 manual 6 条锚点，2026-11-10）──
+  // 判据=无 getter 的纯视觉/系统交互形态（SOW §一 S1-018/037/040/042/061/088）。
+  // wrapManual 字面量与 name 逐字一致；判据见 manual_tests.md §三十六追加行。
+  {
+    name: 'window.setZoom (1.5x visual)',
+    category: 'manual',
+    async fn() {},
+  },
+  {
+    name: 'window.setSkipTaskbar (taskbar icon toggle)',
+    category: 'manual',
+    async fn() {},
+  },
+  {
+    name: 'window.setShadow (visual toggle)',
+    category: 'manual',
+    async fn() {},
+  },
+  {
+    name: 'window.setIcon (1x1 PNG)',
+    category: 'manual',
+    async fn() {},
+  },
+  {
+    name: 'window.onScaleChanged (system display settings)',
+    category: 'manual',
+    async fn() {},
+  },
+  {
+    name: 'window.startDragging (mouse drag)',
+    category: 'manual',
+    async fn() {},
+  },
 
   // @tauri-apps/api/webview
   {
@@ -573,6 +1030,35 @@ export const coreTests: TestCase[] = [
     },
   },
 
+  // ── C4 批（SOW §二 子 Webview manual 3 条锚点，2026-11-10）──
+  // 判据=子 Webview 级形态（S2-032/034/035）——与 §一 window 级同名 API 的差别
+  // 在作用对象：本批按钮在子 Webview 上派发。wrapManual 字面量与 name 逐字一致；
+  // 判据见 manual_tests.md §四十二追加行。
+  {
+    name: 'webview.setZoom (child webview 1.5x visual)',
+    category: 'manual',
+    async fn() {},
+  },
+  {
+    name: 'webview.setFocus (child webview z-order)',
+    category: 'manual',
+    async fn() {},
+  },
+  {
+    name: 'webview.hide+show (child webview)',
+    category: 'manual',
+    async fn() {},
+  },
+
+  // ── fix 批⑤（S1-018/S2-032 绝对语义复验锚点，2026-11-10）──
+  // wry 侧 target/current 换算落地后 setZoom(1.0)=复位 100% 成为修复后契约；
+  // 判据见 manual_tests.md §36.12（新复验行——已归一的旧相对语义披露行不动）。
+  {
+    name: 'webview.setZoom (child abs round-trip 1.5→1.0)',
+    category: 'manual',
+    async fn() {},
+  },
+
   // @tauri-apps/api/path
   {
     name: '@tauri-apps/api/path.appCacheDir',
@@ -582,6 +1068,190 @@ export const coreTests: TestCase[] = [
       assert(typeof dir === 'string' && dir.length > 0, `expected non-empty path, got "${dir}"`);
       assert(dir.includes('/') || dir.includes('\\'), `path should contain separator, got "${dir}"`);
       assert(dir.toLowerCase().includes('cache'), `path should contain "cache" segment, got "${dir}"`);
+    },
+  },
+
+  // @tauri-apps/api/path 纯函数（C1a 平移自 api-gap cov 批，断言同源；SOW §三 S3-041~S3-046，2026-11-10）
+  {
+    name: '@tauri-apps/api/path.basename',
+    category: 'auto',
+    async fn() {
+      const b = await basename('/a/b/c.txt');
+      assert(b === 'c.txt', `basename should be c.txt, got ${b}`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.dirname',
+    category: 'auto',
+    async fn() {
+      const d = await dirname('/a/b/c.txt');
+      assert(d === '/a/b', `dirname should be /a/b, got ${d}`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.extname',
+    category: 'auto',
+    async fn() {
+      // Rust Path::extension 语义：无前导点（"txt"），与 Node path.extname（".txt"）不同
+      const e = await extname('/a/b/c.txt');
+      assert(e === 'txt', `extname should be txt, got ${e}`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.isAbsolute',
+    category: 'auto',
+    async fn() {
+      // Path semantics are platform-conditional (review tauri#262 item 18):
+      // a leading slash is absolute on OHOS/Unix, but NOT on Windows (no
+      // drive letter). Derive the expectation from the platform instead of
+      // hard-coding the POSIX form.
+      const isWindows = navigator.userAgent.includes('Windows');
+      const slashAbsolute = await isAbsolute('/a');
+      assert(
+        slashAbsolute === !isWindows,
+        `isAbsolute('/a') should be ${!isWindows} on ${isWindows ? 'Windows' : 'POSIX-like platforms (incl. OHOS)'}, got ${slashAbsolute}`
+      );
+      assert((await isAbsolute('a')) === false, 'isAbsolute(a) should be false');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.normalize',
+    category: 'auto',
+    async fn() {
+      // Platform-conditional expectation (review tauri#262 item 18): Rust's
+      // normalize keeps the platform separator — backslashes on Windows.
+      const expected = navigator.userAgent.includes('Windows') ? '\\a\\c' : '/a/c';
+      const n = await normalize('/a/./b/../c');
+      assert(n === expected, `normalize should be ${expected} (platform separator), got ${n}`);
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.resolve',
+    category: 'auto',
+    async fn() {
+      const r = await resolve('a', 'b');
+      assert((await isAbsolute(r)) === true, `resolve result should be absolute, got ${r}`);
+    },
+  },
+
+  // @tauri-apps/api/path 目录 API（C1b 新断言批，SOW §三 S3-048/S3-050~S3-058/S3-060，2026-11-10）。
+  // 断言形态：assertDirPath（非空+绝对通用腿 + el2 严格尾部，模块段可选见其头注勘误）；
+  // files 四兄弟两两交叉（appConfigDir===appLocalDataDir、configDir===dataDir，OHOS 同映射契约）。
+  {
+    name: '@tauri-apps/api/path.appConfigDir',
+    category: 'auto',
+    async fn() {
+      const dir = await appConfigDir();
+      await assertDirPath(dir, 'files', 'appConfigDir');
+      // OHOS 同映射交叉：appConfigDir 与 appLocalDataDir 都指向 …/files（模块级 el2 形态）。
+      // 交叉腿仅 OHOS 成立（review tauri#262 item 18）——桌面平台两目录本就分立。
+      if (await isOhos()) {
+        const sibling = await appLocalDataDir();
+        assert(dir === sibling, `appConfigDir should equal appLocalDataDir on OHOS, got "${dir}" vs "${sibling}"`);
+      }
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.appLocalDataDir',
+    category: 'auto',
+    async fn() {
+      const dir = await appLocalDataDir();
+      await assertDirPath(dir, 'files', 'appLocalDataDir');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.appLogDir',
+    category: 'auto',
+    async fn() {
+      const dir = await appLogDir();
+      await assertDirPath(dir, 'log', 'appLogDir');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.audioDir',
+    category: 'auto',
+    async fn() {
+      const dir = await audioDir();
+      await assertDirPath(dir, 'files/Audio', 'audioDir');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.configDir',
+    category: 'auto',
+    async fn() {
+      const dir = await configDir();
+      await assertDirPath(dir, 'files', 'configDir');
+      // OHOS 同映射交叉：configDir 与 dataDir 都指向 …/files（模块级 el2 形态）。
+      // 交叉腿仅 OHOS 成立（review tauri#262 item 18）——桌面平台两目录本就分立。
+      if (await isOhos()) {
+        const sibling = await dataDir();
+        assert(dir === sibling, `configDir should equal dataDir on OHOS, got "${dir}" vs "${sibling}"`);
+      }
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.dataDir',
+    category: 'auto',
+    async fn() {
+      const dir = await dataDir();
+      await assertDirPath(dir, 'files', 'dataDir');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.documentDir',
+    category: 'auto',
+    async fn() {
+      const dir = await documentDir();
+      await assertDirPath(dir, 'files/Documents', 'documentDir');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.downloadDir',
+    category: 'auto',
+    async fn() {
+      const dir = await downloadDir();
+      await assertDirPath(dir, 'files/Download', 'downloadDir');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.pictureDir',
+    category: 'auto',
+    async fn() {
+      const dir = await pictureDir();
+      await assertDirPath(dir, 'files/Pictures', 'pictureDir');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.tempDir',
+    category: 'auto',
+    async fn() {
+      const dir = await tempDir();
+      await assertDirPath(dir, 'temp', 'tempDir');
+    },
+  },
+  {
+    name: '@tauri-apps/api/path.runtimeDir (OHOS defined-absent, android-aligned)',
+    category: 'auto',
+    async fn() {
+      // OHOS-only contract (review tauri#262 item 18): BaseDirectory::Runtime
+      // exists on desktop platforms — runtimeDir() resolves there, so this
+      // case must not run outside OHOS.
+      await skipUnlessOhos('runtimeDir is defined-absent only on OHOS (android-aligned); desktop platforms resolve it');
+      // S3-060：BaseDirectory::Runtime 在 Rust 侧被 cfg(not(android),
+      // not(ohos)) 摘除（path/mod.rs:175，与上游 Android 同款定义性缺席）——
+      // JS 层 invoke 目录号 22 无法反序列化，必然拒绝。断言=干净拒绝（拿到
+      // 后端错误）；resolve 或挂起才是失败。cov 层 driver: path.runtimeDir
+      // 经 blind() 包装吞掉拒绝，不构成本条证据。
+      let rejected = false;
+      let msg = '';
+      try {
+        await runtimeDir();
+      } catch (e: any) {
+        rejected = true;
+        msg = String(e?.message ?? e);
+      }
+      assert(rejected, 'runtimeDir() should reject on OHOS — BaseDirectory::Runtime is cfg-gated out (android-aligned); a resolve would mean the enum leaked');
+      assert(msg.length > 0, 'rejection should carry a backend error message');
     },
   },
 
@@ -800,6 +1470,11 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     timeout: 20000,
     async fn() {
+      // test_web_page_snapshot is registered off OHOS but its command body
+      // emits {success:false, error:'web_page_snapshot only available on
+      // OHOS'} there — the asserts below would fail. Skip off OHOS instead
+      // (T262R2-1).
+      await skipUnlessOhos('web_page_snapshot only produces a snapshot on OHOS (T262R2-1); off OHOS the command resolves success=false by contract');
       const resultPromise = new Promise<any>((resolve) => {
         const unlisten = listen('web-page-snapshot-result', (event) => {
           unlisten.then((fn) => fn());
@@ -1081,12 +1756,16 @@ export const coreTests: TestCase[] = [
         events.includes('WindowEvent::Destroyed'),
         `WindowEvent::Destroyed should be in tracked events, got: ${JSON.stringify(events)}`,
       );
-      // Also verify CloseRequested was fired before Destroyed
-      const closeReqIdx = events.indexOf('WindowEvent::CloseRequested');
-      const destroyedIdx = events.indexOf('WindowEvent::Destroyed');
+      // Also verify CloseRequested was fired before Destroyed.
+      // run_events 是 app 启动以来不清空的全局账（clear_tracked_events 刻意不动它，
+      // Ready 只发一次），而本套件其他用例会 destroy() 子窗——destroy 只发 Destroyed
+      // 不发 CloseRequested。indexOf 会拿到别人的 Destroyed → 必须用 lastIndexOf
+      // 断言「最近一次关窗链路」：本用例自己的 CloseRequested → Destroyed。
+      const closeReqIdx = events.lastIndexOf('WindowEvent::CloseRequested');
+      const destroyedIdx = events.lastIndexOf('WindowEvent::Destroyed');
       assert(
-        closeReqIdx !== -1 && closeReqIdx < destroyedIdx,
-        `WindowEvent::CloseRequested should fire before WindowEvent::Destroyed, got: ${JSON.stringify(events)}`,
+        closeReqIdx !== -1 && destroyedIdx !== -1 && closeReqIdx < destroyedIdx,
+        `the latest close chain should be WindowEvent::CloseRequested before WindowEvent::Destroyed, got closeReqIdx=${closeReqIdx} destroyedIdx=${destroyedIdx} (of ${events.length} tracked events)`,
       );
     },
   },
@@ -1169,6 +1848,51 @@ export const coreTests: TestCase[] = [
       const decorated = await win!.isDecorated();
       assert(decorated === false, `Transparent borderless window should have decorations=false, got ${decorated}`);
       // Intentionally NOT closing — leave for manual Close All cleanup.
+    },
+  },
+
+  // ─── Float sub-window hide + show + center（C1a 平移自 cov 层 float.hide+show+center
+  // smoke，SOW §一 S1-069「隐藏显示居中子窗口」，2026-11-10）───
+  // 断言集与 cov 原条目同源：hide() 必 resolve（#237/#241 kind-split——子窗分支，
+  // reject=主窗 hide 门泄漏到子窗即 FAIL）+ isVisible 镜像 2s 轮询读 false +
+  // show() 复原 + center() 重居中。ArkTS 侧 apply 判别器套件层不可构造（smoke，
+  // 详见 driver-generated.ts 原条目内决策注释）。destroy 挂 finally 全路径兜底。
+  {
+    name: 'float sub-window hide+show+center (visibility mirror asserted)',
+    category: 'side-effect',
+    timeout: 8000,
+    async fn() {
+      await skipOnMobile('the create_borderless_window command is cfg(desktop)-only in cmd.rs');
+      const windowId = 'test-float-hsc-' + Date.now();
+      await invoke('create_borderless_window', { windowId });
+      // creation/registration handshake settle（同 cov 原条目 600ms）
+      await new Promise((r) => setTimeout(r, 600));
+      const win = await WebviewWindow.getByLabel(windowId);
+      assert(win !== null, `float sub-window "${windowId}" not registered within the 600ms handshake window - creation race`);
+      try {
+        // hide() on a FLOAT SUB-WINDOW must resolve（kind-split 子窗分支）；
+        // reject = 主窗 hide 门泄漏到子窗（#237/#241 修复回归臂）
+        await win!.hide();
+        // isVisible() 读 tao Rust 侧可见性镜像；set_visible(false) 在 ArkTS 派发
+        // 前急切写镜像，首轮轮询通常已见 false——2s 循环仅为竞态容忍
+        let visible = await win!.isVisible();
+        const deadline = Date.now() + 2000;
+        while (visible && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 100));
+          visible = await win!.isVisible();
+        }
+        assert(visible === false, `float sub-window "${windowId}" still isVisible()=true 2000ms after hide() resolved - visibility mirror never read false（either a gate leak, or a windowStatusChange backfill re-set it）`);
+        await win!.show();
+        await new Promise((r) => setTimeout(r, 300));
+        await win!.center();
+      } finally {
+        // 全路径销毁探针子窗——失败轮不可向后续用例泄漏（cov 原条目 F6 兜底同源）
+        try {
+          await win!.destroy();
+        } catch (cleanupErr) {
+          console.warn(`float hide+show+center: cleanup destroy failed (leftover window "${windowId}"): ${String((cleanupErr as Error)?.message ?? cleanupErr)}`);
+        }
+      }
     },
   },
 
@@ -1301,6 +2025,11 @@ export const coreTests: TestCase[] = [
   {
     name: 'window-state save_window_state + restore_state round-trip (all flags)',
     category: 'auto',
+    // 60s mirrors the plugins.ts restoreStateCurrent round-trip: three 8s
+    // waitSize polls (shrink / grow-away / restore) plus the finally-block
+    // restore poll — a 15s budget cut the cleanup off mid-restore on a
+    // failing round (review tauri#262 T262R-7 enlarged the body).
+    timeout: 60000,
     async fn() {
       // Auto (promoted from manual 2026-08-26): full-flags round-trip is the
       // p3-restore-state-lock-hygiene regression guard — POSITION flag drives
@@ -1309,12 +2038,79 @@ export const coreTests: TestCase[] = [
       // plugins-workspace/plugins/window-state/src/lib.rs. The previous test
       // passed no flags (SIZE only) and left that path as a coverage blind
       // spot. Verified on device: no appfreeze, position restored.
+      // Read-back assertion added per review tauri#262 item 12: the old body
+      // ended with "No assertion" — a deadlock was only caught by the outer
+      // timeout and a no-op restore passed silently.
+      // review tauri#262 (T262R-7): round 2's read-back still compared
+      // restore against the SAME geometry it had saved — make
+      // restore_state a no-op and the assertion passed anyway. A real
+      // round-trip must move the window AWAY between save and restore,
+      // mirroring the plugins.ts restoreStateCurrent round-trip: shrink to
+      // the to-be-saved 1000x700, SAVE, grow away to 1100x770, RESTORE,
+      // poll back to 1000x700. Physical targets + min-constraint clearing
+      // for the same density-floor reason as plugins.ts (the demo window's
+      // min_inner_size(600,400) is a 1140x760 physical floor at density
+      // 1.9 — un-cleared it silently clamps the shrink target).
       const win = getCurrentWindow();
-      // Save current state
-      await invoke('plugin:window-state|save_window_state', { label: win.label });
-      // Restore with all flags (63 = SIZE|POSITION|MAXIMIZED|VISIBLE|DECORATIONS|FULLSCREEN)
-      await invoke('plugin:window-state|restore_state', { label: win.label, flags: 63 });
-      // No assertion — verifying no error thrown and no deadlock/appfreeze is the pass criteria
+      let originalSize: PhysicalSize | null = null;
+      try { originalSize = await win.innerSize(); } catch { /* ignore */ }
+      const waitSize = async (w: number, h: number, what: string) => {
+        const deadline = Date.now() + 8000;
+        let cur = await win.innerSize();
+        while (Date.now() < deadline && !(Math.abs(cur.width - w) <= 2 && Math.abs(cur.height - h) <= 2)) {
+          await new Promise((r) => setTimeout(r, 100));
+          cur = await win.innerSize();
+        }
+        assert(
+          Math.abs(cur.width - w) <= 2 && Math.abs(cur.height - h) <= 2,
+          `${what}: expected innerSize ~${w}x${h}, got ${cur.width}x${cur.height} within 8000ms`
+        );
+      };
+      // set-limits is a fire-and-forget bridge call — wait for the removal
+      // to land before resizing (the system gives no ordering guarantee).
+      try { await win.setMinSize(null); } catch { /* desktop platforms without OHOS set-limits still resize */ }
+      await new Promise((r) => setTimeout(r, 600));
+      try {
+        await win.setSize(new PhysicalSize(1000, 700));
+        await waitSize(1000, 700, 'shrink to the to-be-saved 1000x700');
+        // Let the Resized event land in the plugin's in-memory cache before
+        // saving, so the file records 1000x700 and not the pre-shrink size.
+        await new Promise((r) => setTimeout(r, 300));
+        // Save at 1000x700 (raw invoke — the all-flags cmd.rs path)
+        await invoke('plugin:window-state|save_window_state', { label: win.label });
+        // Grow away — this is what makes the round-trip real: a no-op
+        // restore_state leaves the window here and the poll below fails.
+        await win.setSize(new PhysicalSize(1100, 770));
+        await waitSize(1100, 770, 'grow away to 1100x770');
+        // Restore with all flags (63 = SIZE|POSITION|MAXIMIZED|VISIBLE|DECORATIONS|FULLSCREEN)
+        await invoke('plugin:window-state|restore_state', { label: win.label, flags: 63 });
+        await waitSize(1000, 700, 'restore_state(63) after growing away');
+      } finally {
+        // Suite contract: the main window ends this test at its INITIAL
+        // size, even when an assertion above threw (mirrors the plugins.ts
+        // exit contract: poll the restore landed, then all-flags save so
+        // the NEXT launch also restores this geometry, then re-arm the
+        // 600x400 logical min constraint).
+        if (originalSize && originalSize.width > 0 && originalSize.height > 0) {
+          let restored = false;
+          try {
+            await win.setSize(originalSize);
+            const deadline = Date.now() + 8000;
+            while (Date.now() < deadline) {
+              const cur = await win.innerSize();
+              if (Math.abs(cur.width - originalSize.width) <= 2 && Math.abs(cur.height - originalSize.height) <= 2) {
+                restored = true;
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 100));
+            }
+          } catch { /* best-effort */ }
+          if (restored) {
+            try { await invoke('plugin:window-state|save_window_state', { label: win.label }); } catch { /* best-effort */ }
+          }
+        }
+        try { await win.setMinSize(new LogicalSize(600, 400)); } catch { /* best-effort */ }
+      }
     },
   },
 
@@ -1324,6 +2120,11 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     async fn() {
       await skipOnMobile('the phone ArkWeb native layer returns a null URL for window.open (nweb_handler_delegate native return nullptr), so the event URL is null on mobile — known platform gap');
+      // set_deny_new_window / get_last_new_window_url are
+      // #[cfg(target_env = "ohos")] commands — off OHOS they are not
+      // registered and the invokes would reject (review tauri#262
+      // T262R-11: the whole on_new_window family is OHOS interception).
+      await skipUnlessOhos('the on_new_window interception commands are OHOS-only (not registered off OHOS)');
       // Set handler to Deny mode
       await invoke('set_deny_new_window', { deny: true });
       // Attempt to open a new window
@@ -1345,6 +2146,9 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     async fn() {
       await skipOnMobile('the phone ArkWeb native layer returns a null URL for window.open (nweb_handler_delegate native return nullptr), so the event URL is null on mobile — known platform gap');
+      // OHOS-only interception commands (see the Deny case above) — off
+      // OHOS Run All must stay green (review tauri#262 T262R-11).
+      await skipUnlessOhos('the on_new_window interception commands are OHOS-only (not registered off OHOS)');
       // The `new-window-requested` event is emitted unconditionally in the
       // OHOS handler (lib.rs) BEFORE the Allow/Create/Deny decision, so it fires
       // regardless of mode. We use Create mode (create=true) here rather than
@@ -1410,6 +2214,13 @@ export const coreTests: TestCase[] = [
     name: 'webview.createPdf (default A4)',
     category: 'auto',
     async fn() {
+      // review tauri#262 (T262R-11): test_create_pdf is #[cfg(ohos)]-only in
+      // cmd.rs — off OHOS there is no command and the raw invoke rejects, so
+      // the whole case (both the low-API tier and the event round-trip tier)
+      // is an OHOS contract. Without this gate the fallback-through below
+      // ran the unguarded `invoke('test_create_pdf')` on Windows/Linux/macOS
+      // Run All and went red there.
+      await skipUnlessOhos('test_create_pdf is an OHOS-only command (not registered off OHOS)');
       // C5 (round 2): the runtime gate rejects below API 14 with the unified
       // version error — cmd.rs propagates it (`window.create_pdf(...)?`), so
       // the invoke rejects. Previously this tier was a silent skip and the
@@ -1521,6 +2332,71 @@ export const coreTests: TestCase[] = [
       assert(
         rejected,
         `clearAllBrowsingData on unknown label "${bogus}" must reject (label not consulted — caller-fallback regression?)`
+      );
+    },
+  },
+
+  // review tauri#262 (T262R-9): S2-033 设置Webview背景 — the previous std
+  // anchor was the window-ops D11 Float leg, which drives
+  // Window.setBackgroundColor (the window CONTAINER color), not the
+  // Webview's own setBackgroundColor. This case pins the webview-level
+  // wire with the same three-leg shape as the clearAllBrowsingData case
+  // above (the label-routing defect family this PR fixed — plugin.rs
+  // get_webview: label → manager lookup, WebviewNotFound on miss):
+  // - liveness leg: the high-level method resolves on a real webview;
+  // - frontend-revert leg: a Webview OBJECT carrying a bogus label must
+  //   REJECT — if the api package reverted to dropping `label` the backend
+  //   would fall back to the CALLING webview and resolve;
+  // - backend leg: the raw invoke with an explicit bogus label must reject
+  //   (the command consults `label`).
+  // OHOS contract disclosure: the ArkWeb Web component only respects
+  // backgroundColor at creation time — a runtime update through this API
+  // is a no-op for the WebView itself (documented in packages/api
+  // webview.d.ts; wry still dispatches the op through PendingOp). The
+  // assertable runtime contract is therefore routing + acceptance; the
+  // separately-updatable window container color is the
+  // Window.setBackgroundColor leg (kept in window-ops as companion
+  // evidence — no getter for either, visual evidence is manual §36).
+  {
+    name: 'webview.setBackgroundColor routes to the labeled target',
+    category: 'auto',
+    async fn() {
+      await skipOnMobile('the create_borderless_window command is cfg(desktop)-only in cmd.rs');
+      const label = 'test-wvbg-' + Date.now();
+      await invoke('create_borderless_window', { windowId: label });
+      await new Promise((r) => setTimeout(r, 500));
+      const w = await Webview.getByLabel(label);
+      assert(w !== null, `Float webview "${label}" should exist`);
+
+      // Liveness leg: the high-level method on a real target resolves.
+      await w!.setBackgroundColor([255, 0, 0, 255]);
+
+      // Frontend-revert leg: bogus-label carrier object must REJECT — a
+      // dropped label would fall back to the caller and resolve instead.
+      const bogus = `no-such-webview-${Date.now()}`;
+      const carrier = new Webview(getCurrentWindow(), bogus, { skip: true } as never);
+      let rejectedHigh = false;
+      try {
+        await carrier.setBackgroundColor([0, 255, 0, 255]);
+      } catch {
+        rejectedHigh = true;
+      }
+      assert(
+        rejectedHigh,
+        `high-level setBackgroundColor must route by its label "${bogus}" (frontend label fix reverted? a dropped label falls back to the caller and resolves)`
+      );
+
+      // Backend leg: the raw invoke with the same bogus label must also reject
+      // (the command consults `label`).
+      let rejected = false;
+      try {
+        await invoke('plugin:webview|set_webview_background_color', { label: bogus, value: [0, 255, 0, 255] });
+      } catch {
+        rejected = true;
+      }
+      assert(
+        rejected,
+        `set_webview_background_color on unknown label "${bogus}" must reject (label not consulted — caller-fallback regression?)`
       );
     },
   },
@@ -2120,6 +2996,193 @@ export const coreTests: TestCase[] = [
     },
   },
 
+  // ─── Webview reload (S2-004: plugin:webview|webview_reload routing) ───
+  {
+    // The reload command's full chain (JS api → plugin command → runtime-wry →
+    // wry PendingOp::Reload → ArkWeb WebviewController.refresh) only becomes
+    // observable through a CHILD webview: reloading the MAIN webview would
+    // reload this test runner itself. Acceptance = the child's document is
+    // re-fetched, which re-executes the probe page's script and appends a
+    // fresh viewport sample (no resize is issued in this case, so any new
+    // sample is the reload's load-time report — the same probe rig the
+    // sizing cases above trust).
+    name: 'webview child reload re-runs page script (probe re-reports)',
+    category: 'auto',
+    // 20s: creation wait (5s) + settled leg (7s) + reload poll (7s) must fit
+    // inside the case budget so a failure reports the leg message, not the
+    // outer timeout.
+    timeout: 20000,
+    async fn() {
+      await skipOnMobile('webview child creation (create_webview) is upstream cfg(desktop) and absent from the mobile build');
+      const tag = 'test-reload-child-' + Date.now();
+      const child = new Webview(getCurrentWindow(), tag, {
+        url: '/webview-viewport-probe.html',
+        x: 50,
+        y: 50,
+        width: 300,
+        height: 200,
+      });
+      try {
+        await waitForWebviewCreated(child, 'reload child');
+        // First load must settle before the reload: the probe uplink produces
+        // at least one sample for this tag.
+        await pollViewportProbeSettled(tag, 7000, 'reload child initial load');
+        const before = (await invoke<ViewportProbeSample[]>('get_tracked_webview_viewport_probes'))
+          .filter((s) => s.tag === tag).length;
+        await child.reload();
+        const start = Date.now();
+        let after = before;
+        while (Date.now() - start < 7000) {
+          after = (await invoke<ViewportProbeSample[]>('get_tracked_webview_viewport_probes'))
+            .filter((s) => s.tag === tag).length;
+          if (after > before) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        assert(
+          after > before,
+          `webview.reload(): probe sample count for "${tag}" stayed ${after} after reload — no fresh page load within 7000ms (command not routed or ArkWeb refresh failed)`
+        );
+      } finally {
+        try { await child.close(); } catch { /* cleanup best-effort */ }
+      }
+    },
+  },
+
+  // ─── S1-002 isolation read-back (review tauri#262 item 12) ───
+  // create_isolated_window computes a distinct data_directory per webview
+  // (webview_data_<suffix>_<seq>, cmd.rs). What that actually BUYS differs by
+  // backend, and the read-back asserts the real contract, not an assumed one
+  // (device-observed 2026-11-27; original version asserted full isolation and
+  // went red on OHOS):
+  //   - Windows (WebView2) / Linux (webkitgtk): the per-data_directory
+  //     WebContext is consumed by the backend → genuinely separate storage.
+  //   - macOS (WKWebView) and OHOS (ArkWeb): no per-webview data path exists —
+  //     wry stores the directory but the backend never reads it; ArkWeb keeps
+  //     ONE WebStorage shared by every Web component in the app, keyed by
+  //     origin. Documented no-op (tauri-ohos-api-support.md `with_web_context`
+  //     row; wry points macOS users at incognito/scheme separation as the
+  //     replacement).
+  //   - The real isolation lever on no-op platforms is ORIGIN separation:
+  //     useHttpsScheme puts the webview on https://tauri.localhost while the
+  //     main window runs http://tauri.localhost — different origin → separate
+  //     localStorage. (The http↔https duality only exists on the OHOS and
+  //     Windows backends; macOS/Linux custom protocols are always
+  //     `<scheme>://` form, so the flag is inert there and the leg is skipped.)
+  // Probe pages report their OWN localStorage view through the real
+  // `window.__TAURI_INTERNALS__.invoke` channel (on OHOS this is the
+  // per-webview `window.ipc` proxy — origin-independent).
+  {
+    name: 'webview data_directory storage isolation (isolated window read-back)',
+    category: 'auto',
+    timeout: 25000,
+    async fn() {
+      const KEY_SHARED = 'sow-iso-shared';
+      const KEY_SELF = 'sow-iso-self';
+      // Control: the main window's own store holds the marker.
+      localStorage.setItem(KEY_SHARED, 'main-write');
+      assert(localStorage.getItem(KEY_SHARED) === 'main-write', 'main window localStorage control write failed');
+      localStorage.removeItem(KEY_SELF);
+
+      const ohos = await isOhos();
+      const mac = /Macintosh/.test(navigator.userAgent);
+      const windows = /Windows/.test(navigator.userAgent);
+      // data_directory is stored but never consumed by the WKWebView/ArkWeb
+      // backends — same-origin isolated windows share the main store there.
+      const dataDirIsNoOp = ohos || mac;
+      // Only the OHOS/Windows backends read use_https_scheme (http↔https
+      // duality); elsewhere the flag is inert so the leg has no meaning.
+      const httpsSchemeAvailable = ohos || windows;
+
+      await invoke('clear_tracked_events');
+      const labels: string[] = [];
+      let httpsLabel: string | null = null;
+      try {
+        // Leg 1 — same-scheme isolated window with its own data_directory.
+        const plainLabel = await invoke<string>('create_isolated_window', {
+          windowId: 'test-iso-readback-plain',
+          dataSuffix: 'isoPlain',
+          url: '/storage-isolation-probe.html',
+        });
+        labels.push(plainLabel);
+        // Leg 2 — https-scheme isolated window: cross-origin from the main
+        // window, the real isolation lever on no-op platforms.
+        if (httpsSchemeAvailable) {
+          httpsLabel = await invoke<string>('create_isolated_window', {
+            windowId: 'test-iso-readback-https',
+            dataSuffix: 'isoHttps',
+            url: '/storage-isolation-probe.html',
+            useHttps: true,
+          });
+          labels.push(httpsLabel);
+        }
+        // Poll until every created label has reported (reports fire at eval + load).
+        const deadline = Date.now() + 12000;
+        let reports: { tag: string; sharedSeen: string | null; selfWriteOk: boolean }[] = [];
+        while (Date.now() < deadline) {
+          reports = await invoke<
+            { tag: string; sharedSeen: string | null; selfWriteOk: boolean }[]
+          >('get_tracked_storage_isolation_reports');
+          if (labels.every((l) => reports.some((r) => r.tag === l))) break;
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        const latestFor = (label: string) =>
+          reports.filter((r) => r.tag === label).pop();
+        const plain = latestFor(plainLabel);
+        assert(!!plain, `storage-isolation probe for "${plainLabel}" never reported within 12000ms (page not loaded or uplink broken)`);
+        // Leg 1: what data_directory actually buys on THIS backend.
+        if (dataDirIsNoOp) {
+          assert(
+            plain.sharedSeen === 'main-write',
+            `data_directory no-op read-back: same-origin isolated webview "${plainLabel}" must still see the main store on this backend (documented no-op), shared=${JSON.stringify(plain.sharedSeen)}`
+          );
+        } else {
+          assert(
+            plain.sharedSeen === null,
+            `isolated webview "${plainLabel}" must NOT see the main window's localStorage (data_directory isolation broken): shared=${JSON.stringify(plain.sharedSeen)}`
+          );
+        }
+        assert(plain.selfWriteOk === true, `isolated webview "${plainLabel}" own store write→read roundtrip failed`);
+        // Leg 2: origin separation must isolate wherever the leg is meaningful.
+        if (httpsLabel !== null) {
+          const https = latestFor(httpsLabel);
+          assert(!!https, `storage-isolation probe for "${httpsLabel}" never reported within 12000ms (page not loaded or uplink broken)`);
+          assert(
+            https.sharedSeen === null,
+            `https-scheme isolated webview "${httpsLabel}" (cross-origin) must NOT see the main window's localStorage: shared=${JSON.stringify(https.sharedSeen)}`
+          );
+          assert(https.selfWriteOk === true, `https-scheme isolated webview "${httpsLabel}" own store write→read roundtrip failed`);
+        }
+        // Reverse direction: the main window's marker survives every child.
+        assert(localStorage.getItem(KEY_SHARED) === 'main-write', 'main window shared marker was overwritten by an isolated webview');
+        // On no-op backends the same-scheme window's own-store write lands in
+        // the SHARED (== main) store — the no-op consequence, read back in the
+        // write direction. On isolating backends nothing may leak in.
+        const leaked = localStorage.getItem(KEY_SELF);
+        if (dataDirIsNoOp) {
+          assert(
+            leaked === plainLabel,
+            `data_directory no-op read-back (write direction): same-scheme window's write should be visible in the shared main store as its own tag, got ${JSON.stringify(leaked)}`
+          );
+        } else {
+          assert(
+            leaked === null,
+            `children's "${KEY_SELF}" write leaked into the main window store: ${JSON.stringify(leaked)}`
+          );
+        }
+      } finally {
+        // best-effort cleanup of the isolated windows and the markers
+        for (const label of labels) {
+          try {
+            const w = await WebviewWindow.getByLabel(label);
+            if (w) await w.close();
+          } catch { /* best-effort */ }
+        }
+        localStorage.removeItem(KEY_SHARED);
+        localStorage.removeItem(KEY_SELF);
+      }
+    },
+  },
+
   // ─── Mouse Event Tests (OHOS desktop / 2in1) ───
   {
     name: 'DOM MouseEvent.dispatch (synthetic)',
@@ -2245,8 +3308,9 @@ export const coreTests: TestCase[] = [
         // tao's OHOS cursor_position Err is the untracked fail-safe (the
         // auto suite injects no real mouse interaction, so the reading is
         // untracked here), and tauri-runtime-wry maps it through BOTH arms
-        // to Error::FailedToGetCursorPosition (event_loop_window_getter!
-        // macro arm lib.rs:3481-3486, direct main-thread arm :3835-3843);
+        // to Error::FailedToGetCursorPosition (the event_loop_window_getter!
+        // macro arm dispatching EventLoopWindowTargetMessage::CursorPosition,
+        // and the direct main-thread cursor_position arm);
         // tauri-runtime's Display (crates/tauri-runtime/src/lib.rs:162)
         // renders it as "failed to get cursor position" (JS: "runtime
         // error: failed to get cursor position"). FailedToSendMessage
@@ -2477,6 +3541,10 @@ export const coreTests: TestCase[] = [
     name: 'PathResolver app_data_dir valid (OHOS)',
     category: 'auto',
     async fn() {
+      // desktop_features_test is #[cfg(target_env = "ohos")] in cmd.rs —
+      // off OHOS it is not registered and the invoke would reject (review
+      // tauri#262 T262R-11).
+      await skipUnlessOhos('desktop_features_test is an OHOS-only command (not registered off OHOS)');
       const report = await invoke<Record<string, unknown>>('desktop_features_test');
       const dir = report.app_data_dir as string;
       assert(dir && dir.length > 0, `app_data_dir should be non-empty, got: ${dir}`);
@@ -2496,6 +3564,9 @@ export const coreTests: TestCase[] = [
     name: 'set_ignore_cursor_events is no-op (OHOS platform limit)',
     category: 'auto',
     async fn() {
+      // OHOS-only command (see the PathResolver case above) — off OHOS Run
+      // All must stay green (review tauri#262 T262R-11).
+      await skipUnlessOhos('desktop_features_test is an OHOS-only command (not registered off OHOS)');
       const report = await invoke<Record<string, unknown>>('desktop_features_test');
       const result = report.click_through_result as string;
       // On OHOS desktop, send_user_message returns Ok (message sent), but tao discards the
@@ -2528,7 +3599,7 @@ export const coreTests: TestCase[] = [
   // the 2nd run-all within the same app session, so build() returns the stale
   // window and no new blur window appears visually.
   {
-    name: 'window.setEffects (Blur/Acrylic) — no throw',
+    name: 'window.setEffects (Blur/Acrylic) — negative control + live cycle',
     category: 'side-effect',
     async fn() {
       await skipOnMobile('the setEffects window command is upstream cfg(desktop) and absent from the mobile build');
@@ -2536,10 +3607,35 @@ export const coreTests: TestCase[] = [
       await invoke('create_transparent_window', { windowId });
       const win = await WebviewWindow.getByLabel(windowId);
       if (!win) throw new Error('vibrancy window not created');
+      // Negative control (review tauri#262 item 12): an unknown effect name
+      // must REJECT at the IPC deserialization boundary — proving the command
+      // validates its input instead of swallowing everything. Without this
+      // arm, a silently no-op'ing setEffects still looked green via a
+      // tautological assert(true).
+      let rejected = false;
+      try {
+        await win.setEffects({ effects: ['zz-unknown-effect' as unknown as Effect] });
+      } catch {
+        rejected = true;
+      }
+      assert(rejected, 'setEffects with an unknown effect name should reject at the deserialization boundary — a resolve means the input is not validated');
       await win.setEffects({ effects: [Effect.Blur], radius: 25 });
       await win.setEffects({ effects: [Effect.Acrylic], radius: 25, color: [0, 0, 0, 128] });
       await win.clearEffects();
-      assert(true, 'setEffects + clearEffects did not throw for all effect types');
+      // Positive arm (review tauri#262 T262R-8 — scope disclosure): the
+      // window object is still live and answering reads after the full
+      // effect cycle. This is a LIVENESS arm, NOT an effect-application
+      // arm: OHOS has no window-effect state getter — the tauri vibrancy
+      // bridge is fire-and-forget (window-vibrancy/ohos.rs spawns the
+      // bridge call and only logs failures; set_window_effects always
+      // returns Ok), so the applied-state cannot be asserted from here.
+      // The positive "effect is actually visible" evidence lives in the
+      // manual §19 visual cases below + the hilog "[vibrancy] applied
+      // effect" line; the registry records this as partialAuto
+      // ('positive-manual') and does not count this test as proof of
+      // application.
+      const size = await win.innerSize();
+      assert(size.width > 0 && size.height > 0, `window should still resolve innerSize after the effect cycle, got ${size.width}x${size.height}`);
       // Intentionally NOT closing — leave for manual Close All cleanup.
     },
   },
@@ -2583,17 +3679,27 @@ export const coreTests: TestCase[] = [
   },
   // ── Vibrancy build-time effects (WindowBuilder::effects, distinct from runtime setEffects) ──
   {
-    name: 'vibrancy build-time effects (WindowBuilder::effects) — no throw',
+    name: 'vibrancy build-time effects (WindowBuilder::effects) — validated param + created',
     category: 'side-effect',
     async fn() {
+      await skipOnMobile('build-time window effects are cfg(desktop)-only — the mobile build consumes the effect/radius params without applying them, so the validation arm below cannot fire there');
       // create_transparent_window with effect param applies effects at build time
       // (registerController inject), distinct from runtime setEffects (AttributeUpdater).
+      // Negative control first (review tauri#262 item 12): the command's effect
+      // parser must reject an unknown name — this validates the param is really
+      // parsed and dispatched, not silently dropped.
+      let rejected = false;
+      try {
+        await invoke('create_transparent_window', { windowId: 'test-vibrancy-build-bogus-' + Date.now(), effect: 'zz-bogus', radius: 25 });
+      } catch (e) {
+        rejected = String(e).includes('unknown effect');
+      }
+      assert(rejected, 'create_transparent_window with an unknown effect should reject with "unknown effect" — a resolve (or a different error) means the effect param is not reaching the parser');
       const windowId = 'test-vibrancy-build-' + Date.now();
       await invoke('create_transparent_window', { windowId, effect: 'Blur', radius: 25 });
       const win = await WebviewWindow.getByLabel(windowId);
       if (!win) throw new Error('build-time effects window not created');
       // Intentionally NOT closing — leave for manual Close All cleanup.
-      assert(true, 'build-time effects window created without throw');
     },
   },
   // ─── Transparent UIAbility window (instance + builder.transparent(true)) ───
@@ -2605,6 +3711,10 @@ export const coreTests: TestCase[] = [
     category: 'auto',
     timeout: 30000,
     async fn() {
+      // create_transparent_ui_ability_window is #[cfg(target_env="ohos")] —
+      // off OHOS the command is not registered and the invoke below rejects,
+      // which runTests would record as a fail. Guard the whole case instead.
+      await skipUnlessOhos('create_transparent_ui_ability_window is registered only on OHOS (T262R2-1); off OHOS the invoke would reject as an unregistered command');
       const windowId = 'autotest-' + Date.now();
       const diag = await invoke<{
         label: string;

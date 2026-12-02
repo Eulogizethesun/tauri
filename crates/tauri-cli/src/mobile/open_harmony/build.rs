@@ -236,6 +236,19 @@ pub fn command(options: Options, noise_level: NoiseLevel) -> Result<()> {
         &tauri_config.identifier,
       )
       .context("failed to align entry continuation gating")?;
+      // Same injection point: align entry requestPermissions per conf
+      // `bundle.openHarmony` for THIS form (unset conf or unset form key
+      // keeps that form's scaffold baseline) so it also applies on rebuild
+      // (issue Eulogizethesun/tauri#220, review tauri#262 item 5).
+      plugins::write_entry_request_permissions(
+        &config.project_dir(),
+        form,
+        super::request_permissions_for_form(
+          &tauri_config.bundle.open_harmony.request_permissions,
+          form,
+        ),
+      )
+      .context("failed to align entry requestPermissions")?;
     }
     run_app(&config, &mut env, noise_level, profile, &active_forms)?;
   } else {
@@ -380,6 +393,19 @@ fn run_build(
     &tauri_config.identifier,
   )
   .context("failed to align entry continuation gating")?;
+  // Same injection point: align entry requestPermissions per conf
+  // `bundle.openHarmony` for THIS form (unset conf or unset form key
+  // keeps that form's scaffold baseline) so it also applies on rebuild
+  // (issue Eulogizethesun/tauri#220, review tauri#262 item 5).
+  plugins::write_entry_request_permissions(
+    &config.project_dir(),
+    &options.device_type,
+    super::request_permissions_for_form(
+      &tauri_config.bundle.open_harmony.request_permissions,
+      &options.device_type,
+    ),
+  )
+  .context("failed to align entry requestPermissions")?;
 
   // The CLI has already compiled the Rust `.so` via `first_target.build` in
   // `command`. In the non-`--open` path, tell the hvigor `tauriPlugin` to

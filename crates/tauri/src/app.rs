@@ -516,6 +516,51 @@ impl<R: Runtime> AppHandle<R> {
       .map_err(Into::into)
   }
 
+  /// Sets the app theme and hands the runtime a receipt closure that reports
+  /// whether the change actually applied (`true`) or failed with the override
+  /// rolled back to follow-system (`false`).
+  ///
+  /// Mirrors `set_theme`: on Windows the native menus are themed first, then
+  /// the change is dispatched to the runtime. Unlike `set_theme` the runtime
+  /// dispatch result is propagated, so the caller can tell "never dispatched"
+  /// apart from a delivered change.
+  ///
+  /// On OHOS the wry runtime queues the receipt with the event loop and the
+  /// deferred ArkTS `setColorMode` tick fires it with the real verdict (at
+  /// most once — a dropped receipt drops the command side's oneshot sender
+  /// with it, so the awaiting receiver resolves immediately on the
+  /// dropped-channel arm instead of waiting out the command-side timeout;
+  /// only a receipt that stays alive without a verdict keeps the caller
+  /// waiting until that timeout). OHOS known boundary (full mechanics in
+  /// tao's `ThemeReceipt` doc): receipt/completion pairing is by ARRIVAL
+  /// ORDER, not call identity — a bare completion (the native `set_theme` /
+  /// window-level setTheme path, which records a completion owning no
+  /// receipt) pops the queue-head receipt, and a lost completion (a stale
+  /// HAR that never notifies) leaves a receipt unmatched; an unmatched
+  /// receipt is reclaimed once it outlives tao's 10s TTL, an age threshold
+  /// rather than a guarantee that a stale head receipt is reclaimed before
+  /// the next completion pops it, so a cadence of calls 5–10s apart can
+  /// chain the mispairing. The 5s command-side timeout makes a starved
+  /// caller fall back to the legacy fire-and-forget semantics; the root fix
+  /// is a call-id on the setColorMode wire (issue
+  /// Eulogizethesun/tauri#264).
+  /// On every other platform the `RuntimeHandle` default implementation
+  /// forwards to `set_theme` and fires the receipt immediately with `true`,
+  /// which there only certifies acceptance: wry's desktop `set_theme` is a
+  /// fire-and-forget event-loop message, not a synchronous application.
+  pub(crate) fn set_theme_with_receipt(
+    &self,
+    theme: Option<Theme>,
+    receipt: Box<dyn FnOnce(bool) + Send + 'static>,
+  ) -> crate::Result<()> {
+    #[cfg(windows)]
+    self.set_menu_theme_on_windows(theme);
+    self
+      .runtime_handle
+      .set_theme_with_receipt(theme, receipt)
+      .map_err(Into::into)
+  }
+
   /// Adds a Tauri application plugin.
   /// This function can be used to register a plugin that is loaded dynamically e.g. after login.
   /// For plugins that are created when the app is started, prefer [`Builder::plugin`].
@@ -971,13 +1016,11 @@ macro_rules! shared_app_impl {
         })
       }
 
-      /// Sets the app theme.
-      ///
-      /// ## Platform-specific
-      ///
-      /// - **iOS / Android:** Unsupported.
-      pub fn set_theme(&self, theme: Option<Theme>) {
-        #[cfg(windows)]
+      /// Applies the theme to all native window menus. Windows only: win32
+      /// menus do not follow the event-loop theme automatically. Shared by
+      /// `set_theme` and `set_theme_with_receipt` above.
+      #[cfg(windows)]
+      fn set_menu_theme_on_windows(&self, theme: Option<Theme>) {
         for window in self.manager.windows().values() {
           if let (Some(menu), Ok(hwnd)) = (window.menu(), window.hwnd()) {
             let raw_hwnd = hwnd.0 as isize;
@@ -993,6 +1036,16 @@ macro_rules! shared_app_impl {
             });
           };
         }
+      }
+
+      /// Sets the app theme.
+      ///
+      /// ## Platform-specific
+      ///
+      /// - **iOS / Android:** Unsupported.
+      pub fn set_theme(&self, theme: Option<Theme>) {
+        #[cfg(windows)]
+        self.set_menu_theme_on_windows(theme);
         match self.runtime() {
           RuntimeOrDispatch::Runtime(h) => h.set_theme(theme),
           RuntimeOrDispatch::RuntimeHandle(h) => h.set_theme(theme),

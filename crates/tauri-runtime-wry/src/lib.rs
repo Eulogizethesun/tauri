@@ -1913,6 +1913,13 @@ pub enum EventLoopWindowTargetMessage {
   CursorPosition(Sender<Result<PhysicalPosition<f64>>>),
   /// Sets the theme of the event loop.
   SetTheme(Option<Theme>),
+  /// Sets the theme of the event loop and hands it a receipt closure that the
+  /// deferred OHOS completion drain fires with the verdict (`true` applied /
+  /// `false` failed, with the override rolled back). OHOS only: the tao event
+  /// loop only accepts receipts on targets where the deferred
+  /// `setColorMode` completion exists.
+  #[cfg(target_env = "ohos")]
+  SetThemeWithReceipt(Option<Theme>, Box<dyn FnOnce(bool) + Send + 'static>),
   /// Sets the filter applied to device events.
   SetDeviceEventFilter(DeviceEventFilter),
 }
@@ -3513,6 +3520,25 @@ impl<T: UserEvent> RuntimeHandle<T> for WryHandle<T> {
     );
   }
 
+  /// OHOS only: routes the theme change plus its receipt to the event loop,
+  /// which registers the receipt BEFORE applying the theme so the deferred
+  /// ArkTS `setColorMode` completion can never miss it. The bare
+  /// `Box<dyn FnOnce(bool) + Send + 'static>` unifies with tao's
+  /// `ThemeReceipt` alias at the facade call.
+  #[cfg(target_env = "ohos")]
+  fn set_theme_with_receipt(
+    &self,
+    theme: Option<Theme>,
+    receipt: Box<dyn FnOnce(bool) + Send + 'static>,
+  ) -> tauri_runtime::Result<()> {
+    send_user_message(
+      &self.context,
+      Message::EventLoopWindowTarget(EventLoopWindowTargetMessage::SetThemeWithReceipt(
+        theme, receipt,
+      )),
+    )
+  }
+
   #[cfg(target_os = "macos")]
   fn show(&self) -> tauri_runtime::Result<()> {
     send_user_message(
@@ -4021,6 +4047,16 @@ where
   let ohos_pending_close = runtime.context.ohos_pending_close.clone();
 
   move |event, event_loop, control_flow| {
+    // OHOS (issue Eulogizethesun/tauri#255): a failed destroy dispatch
+    // surfaces WITHOUT a confirmation -- tao accounts the OHOS window id in
+    // its destroy-failure twin queue and wakes the loop (no event on the
+    // event lane, design D3). Drain it here, before any event dispatch, so
+    // the stale in-flight close guard is already gone when the next USER
+    // CloseRequested is routed (the guard would otherwise misread it as the
+    // destruction loopback: no app-facing dispatch, accounting removed for a
+    // still-alive window).
+    #[cfg(target_env = "ohos")]
+    ohos_clear_failed_destroy_guards(&windows, &ohos_pending_close);
     for p in plugins.lock().unwrap().iter_mut() {
       let prevent_default = p.on_event(
         &event,
@@ -4641,11 +4677,23 @@ fn handle_user_message<T: UserEvent>(
             let bounds: RectWrapper = bounds.into();
             let bounds = bounds.0;
 
-            {
-              let scale_factor = window.scale_factor();
-              let size = bounds.size.to_logical::<f32>(scale_factor);
-              let position = bounds.position.to_logical::<f32>(scale_factor);
-              let window_size = window.inner_size().to_logical::<f32>(scale_factor);
+            let scale_factor = window.scale_factor();
+            let size = bounds.size.to_logical::<f32>(scale_factor);
+            let position = bounds.position.to_logical::<f32>(scale_factor);
+            let window_size = window.inner_size().to_logical::<f32>(scale_factor);
+
+            // Dispatch first, advance the auto-resize state only on success
+            // (tauri#256 review): the old order advanced `explicit` and the
+            // rate targets before the dispatch, so a refused `set_bounds`
+            // (wry's OHOS path errors when the bridge pump thread is dead
+            // instead of returning Ok with the cache untouched) still left
+            // this state machine claiming full explicitness with rates
+            // derived from a request that never applied -- a later
+            // `set_auto_resize(true)` then recomputed geometry from that
+            // stale state. An Err keeps the previous state untouched.
+            if let Err(e) = webview.set_bounds(bounds) {
+              log::error!("failed to set webview size: {e}");
+            } else {
               let mut auto_state = webview.bounds.lock().unwrap();
               // A full set_bounds carries all-real components: the whole wry
               // bounds cache becomes real geometry (issue
@@ -4666,10 +4714,6 @@ fn handle_user_message<T: UserEvent>(
                 b.y_rate = position.y / window_size.height;
               }
             }
-
-            if let Err(e) = webview.set_bounds(bounds) {
-              log::error!("failed to set webview size: {e}");
-            }
           }
           WebviewMessage::SetSize(size) => {
             // Only the size component is being set. Back-filling the position
@@ -4688,31 +4732,36 @@ fn handle_user_message<T: UserEvent>(
             {
               let scale_factor = window.scale_factor();
               let logical_size = size.to_logical::<f32>(scale_factor);
+              let window_size = window.inner_size().to_logical::<f32>(scale_factor);
 
-              let mut auto_state = webview.bounds.lock().unwrap();
-              // The size axis becomes real; the position axis keeps its
-              // previous realness (the sentinel never enters the wry cache)
-              // (issue Eulogizethesun/tauri#244).
-              if auto_state.explicit == BoundsExplicitness::Natural {
-                auto_state.explicit = BoundsExplicitness::Partial;
-              }
-              let rate_target = if auto_state.rates.is_some() {
-                auto_state.rates.as_mut()
-              } else {
-                auto_state.parked.as_mut()
-              };
-              if let Some(b) = rate_target {
-                let window_size = window.inner_size().to_logical::<f32>(scale_factor);
-                b.width_rate = logical_size.width / window_size.width;
-                b.height_rate = logical_size.height / window_size.height;
-              }
-              drop(auto_state);
-
+              // Dispatch first, advance the auto-resize state only on
+              // success (tauri#256 review): the old order advanced
+              // `explicit` and the rate targets before the dispatch, so a
+              // refused `set_bounds` (wry's OHOS path errors when the bridge
+              // pump thread is dead instead of returning Ok with the cache
+              // untouched) still left the state advanced for a request that
+              // never applied. An Err keeps the previous state.
               if let Err(e) = webview.set_bounds(wry::Rect {
                 position: ohos_unspecified_position(),
                 size,
               }) {
                 log::error!("failed to set webview size: {e}");
+              } else {
+                let mut auto_state = webview.bounds.lock().unwrap();
+                // The size axis becomes real; the position axis keeps its
+                // previous realness (the sentinel never enters the wry cache)
+                // (issue Eulogizethesun/tauri#244, per-axis transitions issue
+                // Eulogizethesun/tauri#256).
+                auto_state.explicit = ohos_set_size_explicitness(auto_state.explicit);
+                let rate_target = if auto_state.rates.is_some() {
+                  auto_state.rates.as_mut()
+                } else {
+                  auto_state.parked.as_mut()
+                };
+                if let Some(b) = rate_target {
+                  b.width_rate = logical_size.width / window_size.width;
+                  b.height_rate = logical_size.height / window_size.height;
+                }
               }
             }
             #[cfg(not(target_env = "ohos"))]
@@ -4754,31 +4803,33 @@ fn handle_user_message<T: UserEvent>(
             {
               let scale_factor = window.scale_factor();
               let logical_position = position.to_logical::<f32>(scale_factor);
+              let window_size = window.inner_size().to_logical::<f32>(scale_factor);
 
-              let mut auto_state = webview.bounds.lock().unwrap();
-              // The position axis becomes real; the size axis keeps its
-              // previous realness (the sentinel never enters the wry cache)
-              // (issue Eulogizethesun/tauri#244).
-              if auto_state.explicit == BoundsExplicitness::Natural {
-                auto_state.explicit = BoundsExplicitness::Partial;
-              }
-              let rate_target = if auto_state.rates.is_some() {
-                auto_state.rates.as_mut()
-              } else {
-                auto_state.parked.as_mut()
-              };
-              if let Some(b) = rate_target {
-                let window_size = window.inner_size().to_logical::<f32>(scale_factor);
-                b.x_rate = logical_position.x / window_size.width;
-                b.y_rate = logical_position.y / window_size.height;
-              }
-              drop(auto_state);
-
+              // Dispatch first, advance the auto-resize state only on
+              // success (tauri#256 review): same rationale as the SetSize
+              // arm above -- an Err keeps the previous state instead of
+              // advancing it for a request that never applied.
               if let Err(e) = webview.set_bounds(wry::Rect {
                 position,
                 size: ohos_unspecified_size(),
               }) {
                 log::error!("failed to set webview position: {e}");
+              } else {
+                let mut auto_state = webview.bounds.lock().unwrap();
+                // The position axis becomes real; the size axis keeps its
+                // previous realness (the sentinel never enters the wry cache)
+                // (issue Eulogizethesun/tauri#244, per-axis transitions issue
+                // Eulogizethesun/tauri#256).
+                auto_state.explicit = ohos_set_position_explicitness(auto_state.explicit);
+                let rate_target = if auto_state.rates.is_some() {
+                  auto_state.rates.as_mut()
+                } else {
+                  auto_state.parked.as_mut()
+                };
+                if let Some(b) = rate_target {
+                  b.x_rate = logical_position.x / window_size.width;
+                  b.y_rate = logical_position.y / window_size.height;
+                }
               }
             }
             #[cfg(not(target_env = "ohos"))]
@@ -4968,9 +5019,21 @@ fn handle_user_message<T: UserEvent>(
                     // ArkTS container keeps it following window resizes.
                   }
                   OhosAutoResizeEnableDecision::LoudError => {
+                    // Name the missing axis so the remedy is actionable
+                    // without a debugger (per-axis states, issue
+                    // Eulogizethesun/tauri#256).
+                    let detail = match state.explicit {
+                      BoundsExplicitness::PartialSize => "a partial set_size made the size axis explicit while the position axis still holds the natural-layout placeholder",
+                      BoundsExplicitness::PartialPosition => "a partial set_position made the position axis explicit while the size axis still holds the natural-layout placeholder",
+                      // The decision function returns LoudError only for the
+                      // two per-axis partial states; the catch-all keeps this
+                      // match total without panicking.
+                      _ => "its geometry is only partially explicit",
+                    };
                     log::error!(
-                      "set_auto_resize(true) cannot re-arm webview `{}`: its geometry is only partially explicit (a partial set_size/set_position made one axis explicit while the other still holds the natural-layout placeholder) and no rates are parked from a previous arm; it would pin or shrink on the next window resize. Issue a full set_bounds first, then re-enable auto-resize (issue Eulogizethesun/tauri#244)",
-                      webview.label
+                      "set_auto_resize(true) cannot re-arm webview `{}`: {} and no rates are parked from a previous arm; it would pin or shrink on the next window resize. Issue a full set_bounds first, then re-enable auto-resize (issue Eulogizethesun/tauri#244)",
+                      webview.label,
+                      detail
                     );
                     // rates stay None: the webview is left un-armed rather
                     // than armed on an underivable base.
@@ -5184,6 +5247,10 @@ fn handle_user_message<T: UserEvent>(
       }
       EventLoopWindowTargetMessage::SetTheme(theme) => {
         event_loop.set_theme(to_tao_theme(theme));
+      }
+      #[cfg(target_env = "ohos")]
+      EventLoopWindowTargetMessage::SetThemeWithReceipt(theme, receipt) => {
+        event_loop.set_theme_with_receipt(to_tao_theme(theme), receipt);
       }
       EventLoopWindowTargetMessage::SetDeviceEventFilter(filter) => {
         event_loop.set_device_event_filter(DeviceEventFilterWrapper::from(filter).0);
@@ -5671,7 +5738,11 @@ struct OhosCloseCtx<'a, T: UserEvent> {
   control_flow: &'a mut ControlFlow,
 }
 
-#[cfg(target_env = "ohos")]
+// The pending-close primitives exist on every target so the failure-drain
+// core below and its host UT share the exact take semantics (the runtime
+// callers are all OHOS-only; cfg_attr mirrors the host-testable OHOS helpers
+// further down).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_pending_close_insert(set: &Mutex<HashSet<WindowId>>, id: &WindowId) {
   set
     .lock()
@@ -5683,12 +5754,95 @@ fn ohos_pending_close_insert(set: &Mutex<HashSet<WindowId>>, id: &WindowId) {
 /// registration here (not peeking) is what keeps a duplicate loopback
 /// (`notifyWindowClose` fires from both the SubWindowPage button and
 /// `aboutToDisappear`) from re-entering the executor twice.
-#[cfg(target_env = "ohos")]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_pending_close_take(set: &Mutex<HashSet<WindowId>>, id: &WindowId) -> bool {
   set
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .remove(id)
+}
+
+/// OHOS failure-side complement of the in-flight close guard (issue
+/// Eulogizethesun/tauri#255): drains tao's destroy-failure twin queue and
+/// removes the stale pending-close registration of every reported window,
+/// BEFORE any event dispatch. When the destroy dispatch of a registered window
+/// fails, tao announces nothing on the event lane (design D3: failure =
+/// accounted, not announced): the OHOS window id lands in its twin queue
+/// (`tao::platform::ohos::drain_destroy_failures`) and the loop is woken. A
+/// guard left behind would misroute the next USER CloseRequested into the
+/// confirmation executor (no app-facing dispatch, accounting removed for a
+/// still-alive window) -- exactly the #255 bug.
+///
+/// Called from TWO sites: the event-loop prelude (before any event dispatch)
+/// and `on_close_requested_ohos` (immediately before its in-flight take,
+/// #255 review follow-up) -- the second call shrinks the unsynchronized
+/// enqueue window that the prelude drain alone cannot close.
+#[cfg(target_env = "ohos")]
+fn ohos_clear_failed_destroy_guards(
+  windows: &WindowsStore,
+  pending_close: &Mutex<HashSet<WindowId>>,
+) {
+  let failed_os_ids = tao::platform::ohos::drain_destroy_failures();
+  if failed_os_ids.is_empty() {
+    return;
+  }
+  let index = ohos_os_id_index(windows);
+  ohos_clear_pending_close_for_failures(pending_close, &index, &failed_os_ids);
+}
+
+/// Maps the runtime windows' store to their OHOS window ids -- the REVERSE of
+/// the close path's existing conversion point (`WindowExtOpenHarmony::
+/// window_id()`, cf. `ohos_dispatch_close_ohos`). There is no os-id ->
+/// runtime-id table (the runtime `WindowId` is a creation counter, the OHOS id
+/// comes from the bridge handshake; they only coincide for the id-0 root), so
+/// the small store is scanned per drain batch. A wrapper without a tao window
+/// or without a settled OHOS id yields no entry.
+#[cfg(target_env = "ohos")]
+fn ohos_os_id_index(windows: &WindowsStore) -> HashMap<i64, WindowId> {
+  use tao::platform::ohos::WindowExtOpenHarmony;
+
+  windows
+    .0
+    .borrow()
+    .iter()
+    .filter_map(|(id, w)| {
+      w.inner
+        .as_ref()
+        .and_then(|inner| inner.window_id())
+        .map(|os_id| (os_id, *id))
+    })
+    .collect()
+}
+
+/// Pure core of the failure drain: removes the in-flight close guard for every
+/// failed window resolvable through `index`. Take semantics only
+/// (`ohos_pending_close_take`): the stale marker is consumed and NO
+/// CloseRequested is dispatched -- the failed destroy left the window alive
+/// with all accounting intact, so a user close must reach the app fresh. A
+/// drained id with no index match clears nothing (the window already left the
+/// store: its confirmation ran, or it never entered), and a repeated report
+/// for the same window is a no-op -- the first take consumed the marker.
+/// Exists on every target for the host UT; callers are OHOS-only.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_clear_pending_close_for_failures(
+  pending_close: &Mutex<HashSet<WindowId>>,
+  index: &HashMap<i64, WindowId>,
+  failed_os_ids: &[i64],
+) {
+  for os_id in failed_os_ids {
+    let Some(runtime_id) = index.get(os_id) else {
+      log::info!(
+        "[wry] destroy dispatch failed for os_window {os_id}: no matching runtime window in the store -- nothing to clear"
+      );
+      continue;
+    };
+    if ohos_pending_close_take(pending_close, runtime_id) {
+      log::info!(
+        "[wry] destroy dispatch failed for os_window {os_id}: cleared the stale in-flight close guard for runtime window {} -- the next user close will be dispatched to the app",
+        runtime_id.as_u32()
+      );
+    }
+  }
 }
 
 /// OHOS variant of `on_close_requested`: the destruction INITIATOR side of the
@@ -5710,6 +5864,18 @@ fn ohos_pending_close_take(set: &Mutex<HashSet<WindowId>>, id: &WindowId) -> boo
 /// accounting matching the still-alive window (report zombie fix, D3).
 #[cfg(target_env = "ohos")]
 fn on_close_requested_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
+  // #255 review: drain the destroy-failure queue once more, immediately
+  // before the in-flight take below. The failure enqueue happens on the
+  // bridge executor's thread with no synchronization against the prelude
+  // drain (and the failure waker's wakeup is not a drain observation point
+  // -- an empty user-event queue wakes the loop without invoking the
+  // embedding handler), so a failure enqueued after the last prelude drain
+  // would otherwise be misread HERE as the destruction loopback, with the
+  // non-self-healing consequences documented on
+  // `ohos_initiate_destroy_ohos`. This shrinks the misread window to the
+  // few instructions between this drain and the take.
+  ohos_clear_failed_destroy_guards(&ctx.windows, &ctx.ohos_pending_close);
+
   // In-flight guard: this CloseRequested is the destruction loopback.
   if ohos_pending_close_take(&ctx.ohos_pending_close, &window_id) {
     log::info!("[wry] CloseRequested for in-flight window: destruction loopback (confirmation)");
@@ -5843,11 +6009,46 @@ fn ohos_main_window_close_gate<T: UserEvent>(
 /// confirmation. Idempotent against a window whose wrapper holds no tao window
 /// (no request can be issued -> no registration -> no confirmation expected).
 ///
-/// Known boundary: if tao's `close()` cannot dispatch (bridge client
-/// unavailable -- an app-wide degenerate state), the registration stays behind;
-/// the next real destruction loopback for that window then skips one app-facing
-/// dispatch. Accounting never diverges: the loopback only fires from a real
-/// destruction flow, so the executor's removal is truthful either way.
+/// Failure paths (issue Eulogizethesun/tauri#255): a failed dispatch must NOT
+/// leave the in-flight guard behind -- the next USER CloseRequested would be
+/// misread as the destruction loopback (no app-facing dispatch, accounting
+/// removed for a still-alive window). Every dispatch failure leg is handled:
+/// - no tao window in the wrapper: nothing issued, nothing registered (the
+///   early exit above);
+/// - window without a settled OHOS id: tao's `close()` is a log-only no-op
+///   there (nothing is dispatched and there is no id to key a destroy-failure
+///   record on -- 0 is the main window's REAL id, so no sentinel is safe; tao
+///   points the runtime at this exact observation site), so the initiator
+///   reads `window_id()` HERE and returns before registering -- no marker is
+///   ever created for that leg;
+/// - dispatch failure after registration (tao's close() legs (b) bridge client
+///   unavailable and (c) async resolve Err): tao accounts the OHOS window id
+///   in its destroy-failure twin queue (`tao::platform::ohos::
+///   drain_destroy_failures`) and wakes the loop; the event-loop prelude
+///   (`ohos_clear_failed_destroy_guards`) drains the queue and removes the
+///   stale guard before the next event dispatch.
+///
+/// Residual boundary (issue Eulogizethesun/tauri#255 review): the failure
+/// enqueue happens on the bridge executor's thread with NO synchronization
+/// against the main thread's prelude drain, and the failure waker's wakeup is
+/// NOT a drain observation point -- a wake with an empty user-event queue
+/// does not invoke the embedding handler, so the drain only runs when event
+/// processing actually resumes. A USER CloseRequested delivered inside that
+/// gap -- the enqueue landed after the last drain, before the next one --
+/// is misread as the destruction loopback, and the misread is NOT
+/// self-healing: `on_window_close_ohos` removes the store/registry entries
+/// and fires Destroyed for a still-alive window, so a LATER close of that
+/// window finds no store entry and is silently ignored (the `None => return`
+/// arm -- the window is unaccounted, it does not "dispatch normally"; the
+/// all-closed exit check can also fire on a phantom-empty store and exit the
+/// app with the window still alive). The mitigation above (an extra drain
+/// right before the in-flight take in `on_close_requested_ohos`) shrinks the
+/// window to the same-thread drain-to-take interval: a failure enqueued
+/// before that drain can no longer be misread, only one landing inside those
+/// few instructions still can. tao announces nothing on the event lane for
+/// failures (design D3), so inside the residual gap the runtime has no
+/// signal to tell the legs apart; the root fix would be an attempt id on the
+/// destroy wire (not just the os window id).
 #[cfg(target_env = "ohos")]
 fn ohos_initiate_destroy_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
   let inner = ctx
@@ -5859,12 +6060,24 @@ fn ohos_initiate_destroy_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id:
   let Some(inner) = inner else {
     return;
   };
-  ohos_pending_close_insert(&ctx.ohos_pending_close, &window_id);
   use tao::platform::ohos::WindowExtOpenHarmony;
-  log::info!(
-    "[wry] on_window_close: dispatching destroy_window ohos_id={:?}",
-    inner.window_id()
-  );
+  let Some(os_window_id) = inner.window_id() else {
+    // Issue Eulogizethesun/tauri#255, tao close() leg (a): without a settled
+    // OHOS id no destroy request can be issued (tao's close() would only
+    // log), so by this initiator's no-request-no-registration contract the
+    // in-flight guard must NOT be registered: a marker here could be
+    // confirmed neither by a loopback nor by the failure drain (no id was
+    // keyed on either side), and the next USER close would be misread as the
+    // destruction loopback. Same outcome as the holds-no-window early exit
+    // above.
+    log::warn!(
+      "[wry] on_window_close: runtime window {:?} has no OHOS id -- no destroy request can be dispatched, in-flight guard NOT registered",
+      window_id
+    );
+    return;
+  };
+  ohos_pending_close_insert(&ctx.ohos_pending_close, &window_id);
+  log::info!("[wry] on_window_close: dispatching destroy_window ohos_id={os_window_id}");
   inner.close();
 }
 
@@ -6367,26 +6580,34 @@ struct WebviewBounds {
 
 // --- OHOS auto-resize re-arm state (issue Eulogizethesun/tauri#244) ----------
 
-/// Whether a webview's wry bounds cache holds fully real geometry.
+/// How much of a webview's wry bounds cache holds real geometry.
 ///
 /// Sentinels never enter the wry cache (`merge_bounds_into_cache` screens
-/// them out), so realness is a per-axis property that only the *unset* axis
-/// of a partial write can regress: a natural-layout (bounds-less) webview's
-/// cache holds the upstream 200x200 placeholder on both axes (`Natural`);
-/// a runtime `set_size`/`set_position` makes one axis real and leaves the
-/// other at the placeholder (`Partial`); explicit creation bounds or a full
-/// `set_bounds` make every component real (`Full`).
-// `Partial` is only constructed by the OHOS partial-write arms; the type must
-// still exist on every target for the handle state and the host UT.
+/// them out), so realness is a per-axis property: a natural-layout
+/// (bounds-less) webview's cache holds the upstream 200x200 placeholder on
+/// both axes (`Natural`); a runtime `set_size`/`set_position` makes one axis
+/// real and leaves the other at the placeholder (`PartialSize` /
+/// `PartialPosition`, tracked per axis - issue Eulogizethesun/tauri#256);
+/// explicit creation bounds, a full `set_bounds`, or the second single-axis
+/// write (by then both axes have been written) make every component real
+/// (`Full`).
+// The per-axis partial states are only constructed by the OHOS partial-write
+// arms; the type must still exist on every target for the handle state and
+// the host UT.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 enum BoundsExplicitness {
   /// Created bounds-less: the cache holds the 200x200 placeholder.
   #[default]
   Natural,
-  /// One axis explicit (runtime partial write), the other still placeholder.
-  Partial,
-  /// Explicit creation bounds or a full set_bounds: the cache is all-real.
+  /// The size axis is explicit (a runtime `set_size`); the position axis
+  /// still holds the placeholder.
+  PartialSize,
+  /// The position axis is explicit (a runtime `set_position`); the size axis
+  /// still holds the placeholder.
+  PartialPosition,
+  /// Explicit creation bounds, a full set_bounds, or both single-axis writes:
+  /// the cache is all-real.
   Full,
 }
 
@@ -6399,7 +6620,10 @@ struct WebviewAutoResizeState {
   rates: Option<WebviewBounds>,
   /// Rates parked at the last disable; restored by a later enable.
   parked: Option<WebviewBounds>,
-  /// Whether the wry bounds cache for this webview is fully real.
+  /// How real the wry bounds cache is, tracked per axis - `Natural` (both
+  /// axes hold the layout placeholder), `PartialSize`/`PartialPosition`
+  /// (one axis explicit), or `Full` (all-real): the four-state model of
+  /// issue Eulogizethesun/tauri#256.
   explicit: BoundsExplicitness,
 }
 
@@ -6433,7 +6657,37 @@ fn ohos_auto_resize_enable_decision(
   match state.explicit {
     BoundsExplicitness::Full => OhosAutoResizeEnableDecision::DeriveFromCache,
     BoundsExplicitness::Natural => OhosAutoResizeEnableDecision::FollowContainer,
-    BoundsExplicitness::Partial => OhosAutoResizeEnableDecision::LoudError,
+    BoundsExplicitness::PartialSize | BoundsExplicitness::PartialPosition => {
+      OhosAutoResizeEnableDecision::LoudError
+    }
+  }
+}
+
+/// BoundsExplicitness transition for an OHOS runtime `set_size` (per-axis,
+/// issue Eulogizethesun/tauri#256): the size axis becomes real, so a
+/// previously position-only webview now has both axes real (`Full`).
+/// Extracted as a pure function so the state machine is host-testable, same
+/// as the enable decision.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_set_size_explicitness(prev: BoundsExplicitness) -> BoundsExplicitness {
+  match prev {
+    BoundsExplicitness::Natural => BoundsExplicitness::PartialSize,
+    BoundsExplicitness::PartialPosition => BoundsExplicitness::Full,
+    // PartialSize: the size axis was already real. Full: stays all-real.
+    BoundsExplicitness::PartialSize | BoundsExplicitness::Full => prev,
+  }
+}
+
+/// BoundsExplicitness transition for an OHOS runtime `set_position` - the
+/// mirror of [`ohos_set_size_explicitness`] (issue Eulogizethesun/tauri#256).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_set_position_explicitness(prev: BoundsExplicitness) -> BoundsExplicitness {
+  match prev {
+    BoundsExplicitness::Natural => BoundsExplicitness::PartialPosition,
+    BoundsExplicitness::PartialSize => BoundsExplicitness::Full,
+    // PartialPosition: the position axis was already real. Full: stays
+    // all-real.
+    BoundsExplicitness::PartialPosition | BoundsExplicitness::Full => prev,
   }
 }
 
@@ -6589,6 +6843,27 @@ You may have it installed on another user account, but it is not available for t
     // This is required for the bridge-based webview backend (Phase B2).
     let bridge_runtime = window.bridge_runtime();
     webview_builder = webview_builder.with_bridge_runtime(bridge_runtime);
+    // Automatic element-fullscreen chain (Windows parity): when the page
+    // requests `requestFullscreen()` (ArkWeb `onFullScreenEnter`/`onFullScreenExit`),
+    // drive the hosting window fullscreen — same payload shape as the
+    // WebView2 `ContainsFullScreenElementChanged` hook below. See
+    // ohos-webview-fullscreen.
+    // Registered unconditionally (no WindowKind gate) — deliberate parity
+    // with the Windows `ContainsFullScreenElementChanged` hook below, which
+    // is likewise registered on every webview. Edge case: a Float/sub-window's
+    // window set_fullscreen may be rejected by the OS (tao side is warn-only);
+    // the failure path exists in code, whether it fires on device is
+    // unverified. The `lock().unwrap()` payload shape below is the same as
+    // the Windows handler / drag_drop handler (shared mutex-poisoning surface,
+    // pre-existing pattern).
+    let proxy_clone = context.proxy.clone();
+    let window_id_ = window_id.clone();
+    webview_builder = webview_builder.with_fullscreen_changed_handler(move |entering: bool| {
+      let _ = proxy_clone.send_event(Message::Window(
+        *window_id_.lock().unwrap(),
+        WindowMessage::SetFullscreen(entering),
+      ));
+    });
   }
 
   if let Some(background_throttling) = webview_attributes.background_throttling {
@@ -7623,7 +7898,7 @@ mod auto_resize_enable_decision_tests {
 
     // Precedence holds even when the webview was never fully explicit: a
     // parked rate set is the geometry the previous arm actually used.
-    state.explicit = BoundsExplicitness::Partial;
+    state.explicit = BoundsExplicitness::PartialSize;
     let parked2 = rates(0.5, 0.6, 0.7, 0.8);
     state.parked = Some(parked2.clone());
     assert_eq!(
@@ -7660,19 +7935,188 @@ mod auto_resize_enable_decision_tests {
   }
 
   // Row 4: partially-explicit geometry with no parked rates → loud error, so
-  // enable can never silently arm on the underivable 200x200 placeholder axis
-  // (the old behavior silently left rates unset while returning Ok).
+  // enable can never silently arm on the underivable placeholder axis
+  // (the old behavior silently left rates unset while returning Ok). Both
+  // per-axis partial states are loud (issue Eulogizethesun/tauri#256).
   #[test]
   fn enable_loud_errors_on_partial_geometry_without_parked_rates() {
-    let state = WebviewAutoResizeState {
-      rates: None,
-      parked: None,
-      explicit: BoundsExplicitness::Partial,
-    };
+    for explicit in [
+      BoundsExplicitness::PartialSize,
+      BoundsExplicitness::PartialPosition,
+    ] {
+      let state = WebviewAutoResizeState {
+        rates: None,
+        parked: None,
+        explicit,
+      };
+      assert_eq!(
+        ohos_auto_resize_enable_decision(&state),
+        OhosAutoResizeEnableDecision::LoudError
+      );
+    }
+  }
+
+  // Issue Eulogizethesun/tauri#256: the per-axis write transitions. The
+  // acceptance sequence — natural-layout webview, setSize, setPosition,
+  // set_auto_resize(true) — must end derivable (armed), not LoudError: the
+  // second single-axis write completes the cache, so the state reaches Full.
+  #[test]
+  fn partial_writes_accumulate_into_full_regardless_of_axis_order() {
+    // set_size first, then set_position.
+    let mut state = WebviewAutoResizeState::default();
+    assert_eq!(state.explicit, BoundsExplicitness::Natural);
+    state.explicit = ohos_set_size_explicitness(state.explicit);
+    assert_eq!(state.explicit, BoundsExplicitness::PartialSize);
+    state.explicit = ohos_set_position_explicitness(state.explicit);
+    assert_eq!(state.explicit, BoundsExplicitness::Full);
     assert_eq!(
       ohos_auto_resize_enable_decision(&state),
-      OhosAutoResizeEnableDecision::LoudError
+      OhosAutoResizeEnableDecision::DeriveFromCache
     );
+
+    // Mirrored order: set_position first, then set_size.
+    let mut state = WebviewAutoResizeState::default();
+    state.explicit = ohos_set_position_explicitness(state.explicit);
+    assert_eq!(state.explicit, BoundsExplicitness::PartialPosition);
+    state.explicit = ohos_set_size_explicitness(state.explicit);
+    assert_eq!(state.explicit, BoundsExplicitness::Full);
+    assert_eq!(
+      ohos_auto_resize_enable_decision(&state),
+      OhosAutoResizeEnableDecision::DeriveFromCache
+    );
+  }
+
+  // Re-writing the same axis is idempotent, and a full set_bounds (or
+  // creation bounds) over any state stays all-real: a Full webview that
+  // receives another single-axis write stays Full, never regressing to a
+  // per-axis partial state (PartialSize/PartialPosition, issue
+  // Eulogizethesun/tauri#256).
+  #[test]
+  fn single_axis_writes_never_regress_full() {
+    let mut state = WebviewAutoResizeState::default();
+    state.explicit = ohos_set_size_explicitness(state.explicit);
+    assert_eq!(
+      ohos_set_size_explicitness(state.explicit),
+      BoundsExplicitness::PartialSize
+    );
+    state.explicit = ohos_set_position_explicitness(state.explicit);
+    assert_eq!(state.explicit, BoundsExplicitness::Full);
+    assert_eq!(
+      ohos_set_size_explicitness(state.explicit),
+      BoundsExplicitness::Full
+    );
+    assert_eq!(
+      ohos_set_position_explicitness(state.explicit),
+      BoundsExplicitness::Full
+    );
+
+    // A Full webview (created with bounds) taking a lone set_size keeps its
+    // all-real cache: the position axis was real from creation.
+    let created_full = WebviewAutoResizeState {
+      rates: None,
+      parked: None,
+      explicit: BoundsExplicitness::Full,
+    };
+    assert_eq!(
+      ohos_set_size_explicitness(created_full.explicit),
+      BoundsExplicitness::Full
+    );
+    assert_eq!(
+      ohos_set_position_explicitness(created_full.explicit),
+      BoundsExplicitness::Full
+    );
+  }
+}
+
+/// Issue Eulogizethesun/tauri#255: the failure-side clearing of the in-flight
+/// close guard. `ohos_clear_pending_close_for_failures` is the pure core
+/// (take-only semantics over the pending set, resolution through an explicit
+/// os-id index); the tao queue drain and the store scan (`ohos_clear_failed_
+/// destroy_guards`, `ohos_os_id_index`) are OHOS-only wiring that needs real
+/// tao windows and is review-verified, same split as the device-side registry
+/// and exit-gate modules below.
+#[cfg(test)]
+mod ohos_destroy_failure_guard_tests {
+  use super::*;
+
+  fn pending() -> Arc<Mutex<HashSet<WindowId>>> {
+    Arc::new(Mutex::new(HashSet::new()))
+  }
+
+  fn index_of(pairs: &[(i64, u32)]) -> HashMap<i64, WindowId> {
+    pairs
+      .iter()
+      .map(|(os, rt)| (*os, WindowId::from(*rt)))
+      .collect()
+  }
+
+  fn has(pending: &Arc<Mutex<HashSet<WindowId>>>, id: u32) -> bool {
+    pending
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner())
+      .contains(&WindowId::from(id))
+  }
+
+  // The failed window's guard is consumed and NOTHING else is: a sibling
+  // window with its own in-flight destroy keeps its marker, so its loopback
+  // is still recognized as the confirmation.
+  #[test]
+  fn failure_clears_only_the_failed_window_guard() {
+    let pending = pending();
+    ohos_pending_close_insert(&pending, &WindowId::from(1));
+    ohos_pending_close_insert(&pending, &WindowId::from(2));
+    let index = index_of(&[(10, 1), (20, 2)]);
+
+    ohos_clear_pending_close_for_failures(&pending, &index, &[10]);
+
+    assert!(!has(&pending, 1));
+    assert!(has(&pending, 2));
+  }
+
+  // A drained id with no index match (window already gone: its confirmation
+  // ran, or the wrapper never entered the store) clears nothing -- in
+  // particular it must not fall back to any arithmetic id mapping.
+  #[test]
+  fn unknown_failed_os_id_clears_nothing() {
+    let pending = pending();
+    ohos_pending_close_insert(&pending, &WindowId::from(1));
+    let index = index_of(&[(10, 1)]);
+
+    ohos_clear_pending_close_for_failures(&pending, &index, &[99]);
+
+    assert!(has(&pending, 1));
+  }
+
+  // Take semantics: the marker is consumed exactly once, so a duplicated
+  // failure report (the same id drained again) clears nothing extra and can
+  // never re-arm a guard.
+  #[test]
+  fn repeated_failure_report_for_the_same_window_is_a_noop() {
+    let pending = pending();
+    ohos_pending_close_insert(&pending, &WindowId::from(1));
+    let index = index_of(&[(10, 1)]);
+
+    ohos_clear_pending_close_for_failures(&pending, &index, &[10]);
+    ohos_clear_pending_close_for_failures(&pending, &index, &[10]);
+
+    assert!(!has(&pending, 1));
+  }
+
+  // The runtime id is resolved through the os-id index, NOT arithmetic
+  // equality of the two id spaces: os id 10 maps to runtime window 4 here. A
+  // naive equality mapping would have cleared window 10's guard and left
+  // window 4's stale marker behind -- exactly the misroute of #255.
+  #[test]
+  fn resolution_goes_through_the_index_not_id_equality() {
+    let pending = pending();
+    ohos_pending_close_insert(&pending, &WindowId::from(4));
+    ohos_pending_close_insert(&pending, &WindowId::from(10));
+    let index = index_of(&[(10, 4)]);
+
+    ohos_clear_pending_close_for_failures(&pending, &index, &[10]);
+
+    assert!(has(&pending, 10)); // not the failed destroy's window: untouched
+    assert!(!has(&pending, 4)); // the failed destroy's window: cleared
   }
 }
 
