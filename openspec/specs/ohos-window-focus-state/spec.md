@@ -83,22 +83,29 @@ Float 子窗口的激活/失活 SHALL 经 ArkTS `windowEvent` 订阅(WINDOW_ACTI
 - **THEN** 订阅跳过并记录结构化 warn(含窗口 id 与原因)
 - **AND** 不抛出、不 panic,mirror 维持注册时快照值
 
-### Requirement: Creation-time focus intent SHALL map to persistent focusability (p3 修复变体 m1)
+### Requirement: Creation-time focus intent SHALL NOT alter window focusability
 
-builder `focused:false` SHALL 映射为持久 `set_focusable(false)`(对齐 gtk `accept_focus(focusable && focused)` 的创建期不可聚焦语义;刻意异于 Windows 的"创建不聚焦但保持可聚焦")。`focused` 属性默认 `true`;tauri 窗口 config 的 `focus`(默认 true,可设 false)经 runtime-wry 透传进 attributes——`false` 走同一 differ-from-default 补发路径。任何形态都不产生 `set_focus()` 附加流量(默认构造零调度场景不变)。
+builder `focused:false` SHALL NOT 改变窗口创建后的可聚焦性:OHOS 后端 SHALL 忽略创建期 `focused` 属性,窗口保持系统默认可聚焦(可绑定输入法、接收键盘事件),创建过程中 SHALL NOT 派发 `set_focusable` 或 `set_focus()`。`focused` 属性默认 `true`;tauri 窗口 config 的 `focus`(默认 true,可设 false)经 runtime-wry 透传进 attributes,`false` 值与 builder 形态走同一忽略路径。显式运行期 `set_focusable`(含桥未就绪时的 pending 补发)不受本行为影响,仍是控制持久可聚焦性的唯一入口。
 
-#### Scenario: Builder focused false persists non-focusable
+#### Scenario: Builder focused false leaves window focusable
 
 - **WHEN** 窗口以 `with_focused(false)` 创建
-- **THEN** 补发计划 SHALL 落 `set_focusable(false)`(持久,gtk `accept_focus(false)` 同义)
-- **AND** 不产生创建期 `set_focus()` 调用
+- **THEN** 创建期 SHALL NOT 产生 `set_focusable`/`set_focus()` 调度
+- **AND** 窗口保持系统默认可聚焦(不改变输入法绑定与键盘事件接收)
 
-#### Scenario: Config focus false reaches the same path
+#### Scenario: Config focus false follows the same ignore path
 
 - **WHEN** tauri config 窗口条目设 `focus: false`(config.rs 默认 true)
-- **THEN** runtime-wry SHALL 透传 `attributes.focused=false`,与 builder 形态共用同一补发路径
+- **THEN** runtime-wry SHALL 透传 `attributes.focused=false`,与 builder 形态同样被忽略
+- **AND** SHALL NOT 产生焦点相关命令
 
 #### Scenario: Default and explicit-true stay no-ops
 
 - **WHEN** 窗口以默认 attributes 或 `focused: true` 创建
-- **THEN** 补发计划 SHALL 为零调度(不派发焦点相关命令)
+- **THEN** 创建期 SHALL 为零焦点调度(不派发焦点相关命令)
+
+#### Scenario: Runtime set_focusable remains authoritative
+
+- **WHEN** 应用在窗口创建后显式调用 `set_focusable(false)`(桥未就绪时经 pending 队列补发)
+- **THEN** 该命令 SHALL 照常派发并生效
+- **AND** 创建期 `focused` 的忽略不影响该显式路径
