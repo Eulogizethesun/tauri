@@ -2015,9 +2015,22 @@ pub struct WindowConfig {
   #[serde(default)]
   pub fullscreen: bool,
   /// Whether the window will be initially focused or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time `focus: false` is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). To make the window persistently unfocusable, call
+  ///   `set_focusable(false)` after creation. Note that `set_focus` cannot
+  ///   transfer a sub-window's input focus (it only raises the window).
   #[serde(default = "default_true")]
   pub focus: bool,
   /// Whether the window will be focusable or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Not consumed at creation time; call `set_focusable` at
+  ///   runtime for persistent focusability control.
   #[serde(default = "default_true")]
   pub focusable: bool,
   /// Whether the window is transparent or not.

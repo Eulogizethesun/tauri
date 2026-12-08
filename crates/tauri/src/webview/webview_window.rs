@@ -535,6 +535,15 @@ impl<'a, R: Runtime, M: Manager<R>> WebviewWindowBuilder<'a, R, M> {
   }
 
   /// Whether the window will be initially focused or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time `focused` is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). To make the window persistently unfocusable, call
+  ///   [`WebviewWindow::set_focusable`] with `false` after creation. Note that
+  ///   [`WebviewWindow::set_focus`] cannot transfer a sub-window's input focus
+  ///   (it only raises the window).
   #[must_use]
   pub fn focused(mut self, focused: bool) -> Self {
     self.window_builder = self.window_builder.focused(focused);
@@ -858,6 +867,14 @@ impl<'a, R: Runtime, M: Manager<R>> WebviewWindowBuilder<'a, R, M> {
   }
 
   /// Sets the window to be initially focused.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time focus intent is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). Persistent unfocusability requires calling
+  ///   [`WebviewWindow::set_focusable`] with `false` after creation; the
+  ///   deprecated `focus()` cannot be used as a substitute.
   #[must_use]
   #[deprecated(
     since = "1.2.0",
@@ -870,6 +887,12 @@ impl<'a, R: Runtime, M: Manager<R>> WebviewWindowBuilder<'a, R, M> {
   }
 
   /// Whether the window will be focusable or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Not consumed at creation time. Call
+  ///   [`WebviewWindow::set_focusable`] at runtime for persistent focusability
+  ///   control.
   #[must_use]
   pub fn focusable(mut self, focusable: bool) -> Self {
     self.window_builder = self.window_builder.focusable(focusable);
