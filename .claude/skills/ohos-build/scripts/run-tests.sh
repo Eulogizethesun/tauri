@@ -47,16 +47,22 @@ echo "Device: ${DEVICE_SN:-auto-detect}"
 echo "Device Type: ${OHOS_DEVICE_TYPE:-desktop}"
 echo ""
 
-# Step 0: Rebuild openharmony-ability HAR if sources changed
+# Step 0: Rebuild openharmony-ability HARs if sources changed
+# openharmony-ability #145 split the aggregate `ability.har` into per-plugin
+# HARs under `dist/` (produced by `pnpm run pack`); the core artifact is the
+# `ohos-rs-ability-<version>.har` that is not a `-plugin-` package.
 ABILITY_ROOT="$PROJECT_ROOT/../openharmony-ability"
-ABILITY_HAR="$ABILITY_ROOT/ability.har"
+ABILITY_HAR="$(ls -t "$ABILITY_ROOT"/dist/ohos-rs-ability-*.har 2>/dev/null | grep -v -- '-plugin-' | head -1)"
+if [ -z "$ABILITY_HAR" ]; then
+    ABILITY_HAR="$ABILITY_ROOT/dist/ohos-rs-ability.har"
+fi
 
 if [ -d "$ABILITY_ROOT" ]; then
     ABILITY_CHANGED=false
     if [ ! -f "$ABILITY_HAR" ]; then
         ABILITY_CHANGED=true
     else
-        # Check if any source file is newer than the HAR
+        # Check if any source file is newer than the packed core HAR
         NEWER=$(find "$ABILITY_ROOT/native_ability/src" "$ABILITY_ROOT/crates" "$ABILITY_ROOT/plugins" -newer "$ABILITY_HAR" -type f 2>/dev/null | head -1)
         if [ -n "$NEWER" ]; then
             ABILITY_CHANGED=true
@@ -64,17 +70,14 @@ if [ -d "$ABILITY_ROOT" ]; then
     fi
 
     if [ "$ABILITY_CHANGED" = true ]; then
-        echo ">>> Step 0: Rebuilding openharmony-ability HAR..."
+        echo ">>> Step 0: Rebuilding openharmony-ability HARs (pnpm run pack)..."
         pushd "$ABILITY_ROOT" > /dev/null
-        ohrs build --arch arm64 --skip-napi-check 2>&1 | tail -5 || true
-        # pack.bat syncs native_ability ETS → package/ and tars ability.har.
-        # Run via PowerShell: Git Bash can't invoke .bat directly (cmd escape hell).
-        ABILITY_WIN=$(cygpath -w "$ABILITY_ROOT" 2>/dev/null || echo "$ABILITY_ROOT")
-        powershell.exe -NoProfile -Command "Set-Location -LiteralPath '$ABILITY_WIN'; & '.\pack.bat'" 2>&1 | tail -3
+        pnpm run pack 2>&1 | tail -5
         popd > /dev/null
-        echo "    HAR rebuilt. ohpm sync deferred to cargo tauri ohos run (Step 3)."
+        echo "    HARs rebuilt; syncing into the project..."
+        (cd "$OHOS_PROJECT" && ohpm install --all 2>&1 | tail -2)
     else
-        echo ">>> Step 0: openharmony-ability HAR is up-to-date, skipping."
+        echo ">>> Step 0: openharmony-ability HARs are up-to-date, skipping."
     fi
 fi
 
@@ -85,15 +88,16 @@ ohos_prerequisites
 
 # Step 2: cargo tauri ohos build (纯编译，不需设备)
 #   - 前端构建由 beforeBuildCommand 触发，继承 VITE_AUTOTEST=true
-#   - examples/api 专属：--features prod (tauri/custom-protocol) 让 app 加载打包前端而非连 dev server
+#   - examples/api 专属：--features "prod devtools" (tauri/custom-protocol +
+#     tauri/devtools)。devtools 必带：否则 CDP 相关套件整体 INFRA 红。
 #   - TAURI_OHOS_SKIP_DEVECO_SCRIPT=1 由 cargo tauri ohos CLI 自动设置，禁用 tauriPlugin TCP 回调
 echo ""
 echo ">>> Step 2: cargo tauri ohos build (device_type=${OHOS_DEVICE_TYPE:-desktop})..."
 export VITE_AUTOTEST=true
 export OHOS_DEVICE_TYPE="${OHOS_DEVICE_TYPE:-desktop}"
-export TAURI_BUILD_FEATURES="prod"
+export TAURI_BUILD_FEATURES="prod devtools"
 SRC_TAURI="$PROJECT_ROOT/examples/api/src-tauri"
-BUILD_ARGS=(ohos build --device-type "${OHOS_DEVICE_TYPE:-desktop}" --features prod)
+BUILD_ARGS=(ohos build --device-type "${OHOS_DEVICE_TYPE:-desktop}" --features "prod devtools")
 (cd "$SRC_TAURI" && cargo tauri "${BUILD_ARGS[@]}")
 
 # 验证 build 产物（signed HAP 必须存在，否则后续 install 无意义）

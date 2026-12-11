@@ -30,6 +30,22 @@
             ]
           }
         ]
+      },
+      // Independent Tauri windows (openharmony-ability #145): each window is a
+      // fresh `NativeWindowAbility` instance. `multiton` is required — under a
+      // singleton/default launchType the second `startAbility` would reuse the
+      // live instance instead of hosting a new window. The main EntryAbility
+      // points at this name via `independentWindowAbility`.
+      {
+        "name": "WindowAbility",
+        "srcEntry": "./ets/windowability/WindowAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:layered_image",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": false,
+        "launchType": "multiton"
       }
     ],
     "extensionAbilities": [

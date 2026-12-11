@@ -65,28 +65,47 @@ pub fn gen(
   map.insert("root-dir", app.root_dir());
   map.insert("windows", cfg!(windows));
 
-  // `@ohos-rs/ability` in each entry's oh-package.json5 consumes the sibling
-  // openharmony-ability checkout's prebuilt bridge HAR. Compute the relative
-  // path from the entry module instead of the template's fixed
-  // `../../../../../../../` hop count — that constant only matches the
+  // openharmony-ability #145 split the old aggregate `ability.har` into one
+  // HAR per bridge plugin: the core package (`dist/ohos-rs-ability-<ver>.har`)
+  // plus one `dist/ohos-rs-ability-plugin-<name>-<ver>.har` per capability,
+  // all produced by `pnpm run pack`. Each entry's oh-package.json5 declares
+  // them all, and the project-root oh-package.json5 `overrides` pins the
+  // `workspace:*` dependency entries the packed manifests still carry (ohpm
+  // cannot resolve that protocol outside a pnpm workspace). Relative paths are
+  // computed from the entry module / project root instead of the template's
+  // fixed `../../../../../../../` hop count — that constant only matches the
   // in-repo `examples/api/src-tauri` depth and silently breaks every other
   // scaffold location (caught by the C8 fresh-scaffold smoke). Both entry
   // modules sit at the same depth under the project dir, so one value serves
-  // both. `OHOS_ABILITY_HAR` (absolute) overrides discovery for layouts where
-  // the checkout is not an ancestor of the app — e.g. on another drive —
-  // mirroring `TAURI_WORKSPACE_ROOT` for plugin HAR discovery. Falls back to
-  // the in-repo depth when no HAR is found; the build then fails at ohpm
-  // resolution, where `prerequisites.sh` explains the sibling checkouts.
-  let ability_har = match std::env::var_os("OHOS_ABILITY_HAR") {
-    Some(path) if Path::new(&path).is_absolute() => Some(PathBuf::from(path)),
+  // both. `OHOS_ABILITY_HAR` (absolute, pointing at the packed CORE HAR)
+  // overrides discovery for layouts where the checkout is not an ancestor of
+  // the app — e.g. on another drive — mirroring `TAURI_WORKSPACE_ROOT` for
+  // plugin HAR discovery. Falls back to the in-repo depth when no HAR is
+  // found; the build then fails at ohpm resolution, where `prerequisites.sh`
+  // explains the sibling checkouts.
+  let ability_hars = match std::env::var_os("OHOS_ABILITY_HAR") {
+    Some(path) if Path::new(&path).is_absolute() => {
+      let core = PathBuf::from(path);
+      let plugins = ability_plugin_hars_beside(&core);
+      if plugins.is_empty() {
+        log::warn!(
+          "OHOS_ABILITY_HAR={} does not sit in a packed openharmony-ability `dist` \
+           directory (no `ohos-rs-ability-plugin-*.har` beside it); run `pnpm run \
+           pack` in openharmony-ability and point OHOS_ABILITY_HAR at \
+           dist/ohos-rs-ability-<version>.har",
+          core.display()
+        );
+      }
+      Some(AbilityHars { core, plugins })
+    }
     Some(path) => {
       log::warn!(
         "ignoring OHOS_ABILITY_HAR={}: must be an absolute path",
         path.to_string_lossy()
       );
-      find_sibling_ability_har(&dest)
+      find_sibling_ability_hars(&dest)
     }
-    None => find_sibling_ability_har(&dest),
+    None => find_sibling_ability_hars(&dest),
   };
 
   // Rust-side counterpart of the sibling HAR above: when the same checkout
@@ -94,25 +113,74 @@ pub fn gen(
   // on), `inject_ohos_cargo_dependencies` patches the app's registry
   // requirement for `openharmony-ability` to it, so the app, the tauri
   // crate and the bridge HAR all resolve to ONE crate instance.
-  let ability_crate = ability_har.as_deref().and_then(sibling_ability_crate);
+  let ability_crate = ability_hars
+    .as_ref()
+    .and_then(|hars| sibling_ability_crate(&hars.core));
 
-  let ability_har_rel = ability_har
-    .map(|har| {
-      os::replace_path_separator(
-        util::relativize_path(har, dest.join("entry_desktop")).into_os_string(),
-      )
+  let core_har = ability_hars.as_ref().map(|hars| hars.core.clone());
+  let found_plugins = ability_hars
+    .as_ref()
+    .map(|hars| hars.plugins.clone())
+    .unwrap_or_default();
+  if core_har.is_none() {
+    log::warn!(
+      "no packed openharmony-ability sibling checkout found (expected \
+       openharmony-ability/dist/ohos-rs-ability-*.har); entry oh-package.json5 \
+       keeps the in-repo relative HAR paths — clone the repo next to your \
+       project, run `pnpm run pack` in it, or set OHOS_ABILITY_HAR to the \
+       packed core HAR and re-run init"
+    );
+  }
+
+  let missing_plugins: Vec<&str> = ABILITY_PLUGIN_HARS
+    .iter()
+    .copied()
+    .filter(|name| !found_plugins.iter().any(|(found, _)| found == name))
+    .collect();
+  if core_har.is_some() && !missing_plugins.is_empty() {
+    log::warn!(
+      "packed openharmony-ability is missing bridge plugin HARs for: {} — run \
+       `pnpm run pack` in the openharmony-ability checkout (or re-point \
+       OHOS_ABILITY_HAR) and re-run init",
+      missing_plugins.join(", ")
+    );
+  }
+
+  let rel_from = |base: &Path, path: &Path| {
+    os::replace_path_separator(util::relativize_path(path, base).into_os_string())
       .to_string_lossy()
       .into_owned()
-    })
-    .unwrap_or_else(|| {
-      log::warn!(
-        "no openharmony-ability sibling checkout found; entry oh-package.json5 keeps \
-         the in-repo relative HAR path — clone the repo next to your project or set \
-         OHOS_ABILITY_HAR and re-run init"
-      );
-      "../../../../../../../openharmony-ability/ability.har".to_string()
-    });
-  map.insert("ability-har-rel", ability_har_rel.as_str());
+  };
+  // In-repo depth used when no packed HAR is discoverable (the build then
+  // fails at ohpm resolution with this path in the error).
+  let fallback = |name: &str| format!("../../../../../../../openharmony-ability/dist/{name}");
+  let fallback_root = |name: &str| format!("../../../../../../openharmony-ability/dist/{name}");
+
+  let core_rel = core_har
+    .as_ref()
+    .map(|har| rel_from(&dest.join("entry_desktop"), har))
+    .unwrap_or_else(|| fallback("ohos-rs-ability.har"));
+  let core_root_rel = core_har
+    .as_ref()
+    .map(|har| rel_from(&dest, har))
+    .unwrap_or_else(|| fallback_root("ohos-rs-ability.har"));
+  map.insert("ability-har-rel", core_rel.as_str());
+  map.insert("ability-har-root-rel", core_root_rel.as_str());
+  for name in ABILITY_PLUGIN_HARS {
+    let har = found_plugins
+      .iter()
+      .find(|(found, _)| *found == name)
+      .map(|(_, path)| path.clone());
+    let (entry_rel, root_rel) = match &har {
+      Some(har) => (rel_from(&dest.join("entry_desktop"), har), rel_from(&dest, har)),
+      None => (
+        fallback(&format!("ohos-rs-ability-plugin-{name}.har")),
+        fallback_root(&format!("ohos-rs-ability-plugin-{name}.har")),
+      ),
+    };
+    map.insert(&format!("ability-plugin-har-rel-{name}"), entry_rel);
+    map.insert(&format!("ability-plugin-har-root-rel-{name}"), root_rel);
+  }
 
   // Render the shared (non-entry) parts of the tree with the global map. The
   // two entry modules are rendered separately below with per-form data (their
@@ -225,24 +293,109 @@ pub fn gen_with_plugins(
   )
 }
 
+/// Bridge plugin HARs that `pnpm run pack` emits into `openharmony-ability/dist`
+/// (openharmony-ability #145 split packaging). Every entry's oh-package.json5
+/// declares one dependency per name, and the ArkTS host imports the matching
+/// `@ohos-rs/ability-plugin-<name>` package.
+const ABILITY_PLUGIN_HARS: [&str; 16] = [
+  "accessibility",
+  "account",
+  "app-control",
+  "autostart",
+  "clipboard",
+  "deep-link",
+  "fault-injection",
+  "files",
+  "menu",
+  "permission",
+  "resource",
+  "statusbar",
+  "updater",
+  "url",
+  "webview",
+  "window",
+];
+
+/// The packed bridge artifacts of one openharmony-ability checkout: the core
+/// package plus whatever plugin HARs were found beside it.
+struct AbilityHars {
+  core: PathBuf,
+  plugins: Vec<(&'static str, PathBuf)>,
+}
+
 /// Walk up from `start` to the nearest ancestor directory that contains an
-/// `openharmony-ability/ability.har` sibling checkout, and return that HAR's
-/// path. Mirrors the plugins-workspace ancestor walk in `plugins.rs` so
-/// scaffolded projects resolve the bridge HAR at any directory depth instead
-/// of assuming the in-repo examples layout. Returns `None` if no ancestor has
-/// the checkout (e.g. the app lives outside the monorepo entirely).
-fn find_sibling_ability_har(start: &Path) -> Option<PathBuf> {
+/// `openharmony-ability/dist/ohos-rs-ability-*.har` sibling checkout, and
+/// return its packed core HAR plus the plugin HARs beside it. Mirrors the
+/// plugins-workspace ancestor walk in `plugins.rs` so scaffolded projects
+/// resolve the bridge HARs at any directory depth instead of assuming the
+/// in-repo examples layout. Returns `None` if no ancestor has a packed
+/// checkout (e.g. the app lives outside the monorepo entirely, or the
+/// checkout has not been packed yet).
+fn find_sibling_ability_hars(start: &Path) -> Option<AbilityHars> {
   let mut current = start;
   loop {
-    let har = current.join("openharmony-ability").join("ability.har");
-    if har.is_file() {
-      return Some(har);
+    let dist = current.join("openharmony-ability").join("dist");
+    if let Some(core) = core_har_in(&dist) {
+      let plugins = ability_plugin_hars_beside(&core);
+      return Some(AbilityHars { core, plugins });
     }
     match current.parent() {
       Some(parent) => current = parent,
       None => return None,
     }
   }
+}
+
+/// Newest packed core HAR (`ohos-rs-ability-<version>.har`, not a
+/// `-plugin-` package) in a `dist` directory.
+fn core_har_in(dist: &Path) -> Option<PathBuf> {
+  let mut candidates: Vec<PathBuf> = std::fs::read_dir(dist)
+    .ok()?
+    .filter_map(|entry| entry.ok())
+    .map(|entry| entry.path())
+    .filter(|path| {
+      path.extension().is_some_and(|ext| ext == "har")
+        && path.file_name().is_some_and(|name| {
+          let name = name.to_string_lossy();
+          name.starts_with("ohos-rs-ability-") && !name.contains("-plugin-")
+        })
+    })
+    .collect();
+  // Version-tagged names sort in release order; prefer the newest.
+  candidates.sort();
+  candidates.pop()
+}
+
+/// Packed `ohos-rs-ability-plugin-<name>-<version>.har` artifacts sitting in
+/// the same directory as `core`. Missing names are simply absent from the
+/// result (the caller warns about them).
+fn ability_plugin_hars_beside(core: &Path) -> Vec<(&'static str, PathBuf)> {
+  let Some(dist) = core.parent() else {
+    return Vec::new();
+  };
+  let mut found = Vec::new();
+  for name in ABILITY_PLUGIN_HARS {
+    let prefix = format!("ohos-rs-ability-plugin-{name}-");
+    let mut matches: Vec<PathBuf> = std::fs::read_dir(dist)
+      .map(|entries| {
+        entries
+          .filter_map(|entry| entry.ok())
+          .map(|entry| entry.path())
+          .filter(|path| {
+            path.extension().is_some_and(|ext| ext == "har")
+              && path
+                .file_name()
+                .is_some_and(|file| file.to_string_lossy().starts_with(&prefix))
+          })
+          .collect()
+      })
+      .unwrap_or_default();
+    matches.sort();
+    if let Some(path) = matches.pop() {
+      found.push((name, path));
+    }
+  }
+  found
 }
 
 /// The `cfg(target_env = "ohos")` key inside `[target]`, looked up by key
@@ -277,13 +430,17 @@ const OHOS_TARGET_DEPENDENCIES: [(&str, &str); 4] = [
 ];
 
 /// Derive the `openharmony-ability` Rust crate directory from a discovered
-/// sibling `ability.har` (which sits at the repo root, next to
-/// `crates/ability` — the same directory the tauri crate path-depends on).
-/// `None` when the HAR has no such checkout beside it (e.g. an
+/// packed HAR. Packed HARs live in `<checkout>/dist/`, and the crate sits at
+/// `<checkout>/crates/ability`; a legacy aggregate HAR at the checkout root is
+/// also handled. `None` when the HAR has no such checkout beside it (e.g. an
 /// `OHOS_ABILITY_HAR` pointing at a standalone downloaded artifact).
 fn sibling_ability_crate(har: &Path) -> Option<PathBuf> {
-  let crate_dir = har.parent()?.join("crates").join("ability");
-  crate_dir.join("Cargo.toml").is_file().then_some(crate_dir)
+  let dist = har.parent()?;
+  [Some(dist), dist.parent()]
+    .into_iter()
+    .flatten()
+    .map(|root| root.join("crates").join("ability"))
+    .find(|crate_dir| crate_dir.join("Cargo.toml").is_file())
 }
 
 /// Nearest ancestor `Cargo.toml` declaring a `[workspace]` table, when the
@@ -481,7 +638,7 @@ fn inject_ohos_cargo_dependencies(tauri_dir: &Path, ability_crate: Option<&Path>
        path-depends on its sibling checkout, and an unpatched registry \
        requirement then builds a second crate instance and fails with E0308. \
        Clone the repo next to your project (or point OHOS_ABILITY_HAR at its \
-       ability.har) and re-run init to get the patch injected"
+       packed dist core HAR) and re-run init to get the patch injected"
     ),
   }
 

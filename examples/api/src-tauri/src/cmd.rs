@@ -1089,13 +1089,17 @@ pub fn create_decorated_window<R: tauri::Runtime>(
   Ok(())
 }
 
-/// Test command: create a window in a new UIAbility instance via `startAbility`.
+/// Test command: create a window in a new UIAbility instance.
 ///
-/// Requires `launchType: "specified"` + EntryAbilityStage onAcceptWant routing
-/// (tauri-window-N keys) in module.json5. The new instance's main window is
+/// Since openharmony-ability #145 this goes through the same
+/// `create_os_window(independent: true)` chain as sub-windows: ArkTS routes
+/// the request to the host's multiton `WindowAbility` (a `NativeWindowAbility`
+/// declared as `independentWindowAbility` on the main EntryAbility in
+/// module.json5), pre-allocates the Rust-side window id and settles through
+/// `onFloatWindowRegistered`. The new instance's main window is
 /// system-managed (resize/move return 1300002); it loads the WebviewUrl passed
-/// here via wry's pending_ops queue once the instance registers its stage
-/// (openspec multi-uiability-windows OQ5 — not via want.parameters.url).
+/// here via wry's pending_ops queue once the window registers (openspec
+/// multi-uiability-windows OQ5).
 #[cfg(target_env = "ohos")]
 #[command]
 pub fn create_ui_ability_window<R: tauri::Runtime>(
@@ -1246,18 +1250,11 @@ pub fn create_ui_ability_window<R: tauri::Runtime>(
     }
   });
 
-  // tao's desktop-only spawn gate records its rejection under the window
-  // label before returning Err — runtime-wry's `Message::CreateWindow`
-  // dispatch has no reply channel (upstream design: the Err is logged then
-  // dropped), so on mobile `builder.build()` resolves Ok and the manager
-  // registers a label-only zombie window (webview_acquired=true, no OS
-  // window). Consuming the trace here is the only way the API layer sees
-  // the mobile fail-fast; a None on desktop is the normal no-trace path.
-  let mobile_fail_fast = if mobile_form {
-    openharmony_ability::take_ui_ability_spawn_rejection(&window_id)
-  } else {
-    None
-  };
+  // #145: a rejected spawn now surfaces as the builder's Err (runtime-wry's
+  // OHOS create-window message carries a reply channel), and the Err arm
+  // above already turns that into the structured mobile fail-fast marker.
+  // A successful build therefore means the spawn was not rejected.
+  let mobile_fail_fast = None;
 
   Ok(CreateUIAbilityWindowResult {
     label: window_id.clone(),
@@ -1290,12 +1287,13 @@ pub struct CreateUIAbilityWindowRacyAttrsResult {
 
 /// Issue-7 reproduction (doc/OHOS窗口遗留问题.md issue 7): creation-time window
 /// attributes on a spawned UIAbility window race the new instance's stage
-/// registration. `start_ui_ability` is fire-and-forget, and the builder's
-/// decorations / min-size plus an immediate post-build setter are dispatched
-/// right away — they reach ArkTS before `registerUIAbilityStage`, so
-/// `requireWindow` throws "Unknown OS sub-window '<id>'" and tao drops them
-/// with a warn. Fix verification (doc issue-7 checklist): the warns disappear
-/// and the window renders borderless with a 400×300 resize floor.
+/// registration. `create_os_window(independent: true)` is fire-and-forget, and
+/// the builder's decorations / min-size plus an immediate post-build setter are
+/// dispatched right away — they reach ArkTS before the independent window is
+/// registered, so `requireWindow` throws "Unknown OS sub-window '<id>'" and the
+/// op is queued by the pending-float registry. Fix verification (doc issue-7
+/// checklist): no loss after the settle replay and the window renders
+/// borderless with a 400×300 resize floor.
 #[cfg(target_env = "ohos")]
 #[command]
 pub fn create_ui_ability_window_racy_attrs<R: tauri::Runtime>(
@@ -1317,8 +1315,8 @@ pub fn create_ui_ability_window_racy_attrs<R: tauri::Runtime>(
   let mut builder =
     tauri::WebviewWindowBuilder::new(&app, &window_id, WebviewUrl::App("hello.html".into()))
       .title("UIAbility Racy Attrs Window")
-      // Creation-time geometry: consumed by the spawned-UIAbility path via
-      // startAbility StartOptions (tao#26 review follow-up F5) -- asserted by the
+      // Creation-time geometry: consumed by the independent-window path via
+      // WindowCreateParams (tao#26 review follow-up F5) -- asserted by the
       // window-ops racy-attrs case (outer size/position readback after settle).
       .inner_size(700.0, 500.0)
       .position(90.0, 70.0)
@@ -1365,7 +1363,7 @@ pub fn create_ui_ability_window_racy_attrs<R: tauri::Runtime>(
   let _ = window;
 
   let webview_acquired = app.get_webview_window(&window_id).is_some();
-  let ohos_window_id = openharmony_ability::window_id_for_label(&window_id);
+  let ohos_window_id = window.ohos_window_id().unwrap_or(0);
   log::info!(
     "[create_ui_ability_window_racy_attrs] label={} acquired={} ohos_id={} — verify no \
      'Unknown OS sub-window' warn in hilog and a borderless window with a 400x300 floor",
@@ -1374,14 +1372,9 @@ pub fn create_ui_ability_window_racy_attrs<R: tauri::Runtime>(
     ohos_window_id
   );
 
-  // Consume tao's mobile gate trace — see the comment in
-  // create_ui_ability_window (runtime-wry swallows the gate's Err, so an Ok
-  // build on mobile may still be a rejected spawn: label-only zombie).
-  let mobile_fail_fast = if mobile_form {
-    openharmony_ability::take_ui_ability_spawn_rejection(&window_id)
-  } else {
-    None
-  };
+  // #145: rejected spawns surface as the builder Err above; see the comment
+  // in create_ui_ability_window.
+  let mobile_fail_fast = None;
 
   Ok(CreateUIAbilityWindowRacyAttrsResult {
     label: window_id,
@@ -1447,7 +1440,7 @@ pub fn create_float_window_racy_attrs<R: tauri::Runtime>(
   window.set_size(tauri::LogicalSize::new(260.0, 180.0))?;
 
   let webview_acquired = app.get_webview_window(&window_id).is_some();
-  let ohos_window_id = openharmony_ability::window_id_for_label(&window_id);
+  let ohos_window_id = window.ohos_window_id().unwrap_or(0);
   log::info!(
     "[create_float_window_racy_attrs] label={} acquired={} ohos_id={} — verify no \
      'Unknown OS sub-window' warn in hilog and outer size 260x180 logical after settle",
@@ -1490,9 +1483,10 @@ pub struct CreateTransparentWindowResult {
 ///
 /// label uses `test-` prefix to match ACL run-app.json windows: [test-*], so the
 /// new instance's webview can call plugin:window|* commands (setBackgroundColor etc).
-/// transparent=true flows: windowing backend → start_ui_ability → want.parameters['ohos_transparent']
-/// → new instance onWindowStageCreate → registerUIAbilityStage(transparent=true)
-/// → setWindowContainerColor('#00000000','#FFFFFFFF') (active=transparent, inactive=white).
+/// transparent=true flows: windowing backend → create_os_window(independent:
+/// true) → the host WindowAbility's NativeWindowAbility → transparent
+/// container color set through the window plugin (active=transparent,
+/// inactive=white).
 ///
 /// Returns diagnostics (webview_acquired, all_webview_labels) so autotest can assert
 /// the communication path without listening to cross-window events.
@@ -1556,14 +1550,9 @@ pub fn create_transparent_ui_ability_window<R: tauri::Runtime>(
     acquired
   );
 
-  // Consume tao's mobile gate trace — see the comment in
-  // create_ui_ability_window (runtime-wry swallows the gate's Err, so an Ok
-  // build on mobile may still be a rejected spawn: label-only zombie).
-  let mobile_fail_fast = if mobile_form {
-    openharmony_ability::take_ui_ability_spawn_rejection(&label)
-  } else {
-    None
-  };
+  // #145: rejected spawns surface as the builder Err above; see the comment
+  // in create_ui_ability_window.
+  let mobile_fail_fast = None;
 
   Ok(CreateTransparentWindowResult {
     label,
@@ -1623,7 +1612,7 @@ pub fn get_current_window_id<R: tauri::Runtime>(
   window: tauri::Window<R>,
 ) -> tauri::Result<CurrentWindowIdResult> {
   let label = window.label().to_string();
-  let window_id = openharmony_ability::window_id_for_label(&label);
+  let window_id = window.ohos_window_id().unwrap_or(0);
   log::info!(
     "[get_current_window_id] label={} -> id={}",
     label,
@@ -1718,14 +1707,9 @@ pub fn create_ui_ability_windows_x3<R: tauri::Runtime>(
           log::error!("[x3] #{} eval (IPC trigger) failed: {:?}", i, e);
         }
 
-        // Consume tao's mobile gate trace — see the comment in
-        // create_ui_ability_window (runtime-wry swallows the gate's Err, so
-        // an Ok build on mobile may still be a rejected spawn).
-        let mobile_fail_fast = if mobile_form {
-          openharmony_ability::take_ui_ability_spawn_rejection(&window_id)
-        } else {
-          None
-        };
+        // #145: rejected spawns surface as the builder Err arm below; see
+        // the comment in create_ui_ability_window.
+        let mobile_fail_fast = None;
 
         results.push(CreateUIAbilityWindowResult {
           label: window_id,
@@ -2261,11 +2245,11 @@ pub fn cookie_test_main_thread_read<R: tauri::Runtime>(
   }))
 }
 
-/// #192: main-thread url() truth through the `ohos.webview-url` sync bridge.
+/// #192: main-thread url() truth through the `ohos.webview-sync` sync bridge.
 ///
 /// Sync (non-`async fn`) commands execute on the OHOS main thread, so
 /// `Webview::url()` here exercises wry's `url_with_main_thread_refresh` ->
-/// `webview_url_on_main_thread` (ArkTS `WebviewUrlPlugin` action `get-url`)
+/// `WebviewSyncExt::get_url_sync` (ArkTS `WebviewSyncPlugin` action `get-url`)
 /// -- the synchronous ArkTS `WebviewController.getUrl()` read that used to be
 /// unreachable from the main thread without deadlocking. Returns the live
 /// URL string; a missing webview or a bridge failure rejects (Err), which is
@@ -3142,17 +3126,25 @@ pub fn dump_coverage() {
 /// matching ArkTS bridge call. Auto-enables the registry on first call.
 ///
 /// Gated behind `feature = "fault-injection"` + `target_env = "ohos"`.
+///
+/// Since openharmony-ability #145 the registry lives in the standalone
+/// `openharmony-ability-plugin-fault-injection` crate (registered in `run_app`
+/// and paired with the ArkTS `@ohos-rs/ability-plugin-fault-injection`
+/// factory).
 #[cfg(all(target_env = "ohos", feature = "fault-injection"))]
 #[command]
 pub async fn fault_injection_set_rule(rule: serde_json::Value) -> tauri::Result<()> {
+  use openharmony_ability_plugin_fault_injection::{FaultInjectionExt, FaultRuleWire};
   let oha_app = tauri::ohos::APP
     .lock()
     .map_err(|e| anyhow::anyhow!("APP mutex poisoned: {e}"))?
     .as_ref()
     .ok_or_else(|| anyhow::anyhow!("OpenHarmonyApp not initialized"))?
     .clone();
-  let wire: openharmony_ability::FaultRuleWire = serde_json::from_value(rule)?;
+  let wire: FaultRuleWire = serde_json::from_value(rule)?;
   oha_app
+    .fault_injection()
+    .map_err(|e| anyhow::anyhow!("fault_injection: {e}"))?
     .set_fault_rule(wire)
     .await
     .map_err(|e| anyhow::anyhow!("set_fault_rule: {e}"))?;
@@ -3165,6 +3157,7 @@ pub async fn fault_injection_set_rule(rule: serde_json::Value) -> tauri::Result<
 #[cfg(all(target_env = "ohos", feature = "fault-injection"))]
 #[command]
 pub async fn fault_injection_clear() -> tauri::Result<()> {
+  use openharmony_ability_plugin_fault_injection::FaultInjectionExt;
   let oha_app = tauri::ohos::APP
     .lock()
     .map_err(|e| anyhow::anyhow!("APP mutex poisoned: {e}"))?
@@ -3172,6 +3165,8 @@ pub async fn fault_injection_clear() -> tauri::Result<()> {
     .ok_or_else(|| anyhow::anyhow!("OpenHarmonyApp not initialized"))?
     .clone();
   oha_app
+    .fault_injection()
+    .map_err(|e| anyhow::anyhow!("fault_injection: {e}"))?
     .clear_fault_rules()
     .await
     .map_err(|e| anyhow::anyhow!("clear_fault_rules: {e}"))?;

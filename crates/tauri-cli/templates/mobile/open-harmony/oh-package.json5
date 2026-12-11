@@ -6,5 +6,30 @@
   "devDependencies": {
     "@ohos/hypium": "1.0.21",
     "@ohos/hamock": "1.0.0"
+  },
+  // openharmony-ability #145 ships each bridge plugin as its own HAR
+  // (`@ohos-rs/ability-plugin-*`), and its packed manifests keep the
+  // workspace-internal `"@ohos-rs/*": "workspace:*"` dependency entries.
+  // ohpm cannot resolve that protocol outside a pnpm workspace, so every
+  // package is pinned here to the same vendored file: path the entries use.
+  // Relative to the project root (one level above entry_desktop).
+  "overrides": {
+    "@ohos-rs/ability": "file:{{{ability-har-root-rel}}}",
+    "@ohos-rs/ability-plugin-accessibility": "file:{{{ability-plugin-har-root-rel-accessibility}}}",
+    "@ohos-rs/ability-plugin-account": "file:{{{ability-plugin-har-root-rel-account}}}",
+    "@ohos-rs/ability-plugin-app-control": "file:{{{ability-plugin-har-root-rel-app-control}}}",
+    "@ohos-rs/ability-plugin-autostart": "file:{{{ability-plugin-har-root-rel-autostart}}}",
+    "@ohos-rs/ability-plugin-clipboard": "file:{{{ability-plugin-har-root-rel-clipboard}}}",
+    "@ohos-rs/ability-plugin-deep-link": "file:{{{ability-plugin-har-root-rel-deep-link}}}",
+    "@ohos-rs/ability-plugin-fault-injection": "file:{{{ability-plugin-har-root-rel-fault-injection}}}",
+    "@ohos-rs/ability-plugin-files": "file:{{{ability-plugin-har-root-rel-files}}}",
+    "@ohos-rs/ability-plugin-menu": "file:{{{ability-plugin-har-root-rel-menu}}}",
+    "@ohos-rs/ability-plugin-permission": "file:{{{ability-plugin-har-root-rel-permission}}}",
+    "@ohos-rs/ability-plugin-resource": "file:{{{ability-plugin-har-root-rel-resource}}}",
+    "@ohos-rs/ability-plugin-statusbar": "file:{{{ability-plugin-har-root-rel-statusbar}}}",
+    "@ohos-rs/ability-plugin-updater": "file:{{{ability-plugin-har-root-rel-updater}}}",
+    "@ohos-rs/ability-plugin-url": "file:{{{ability-plugin-har-root-rel-url}}}",
+    "@ohos-rs/ability-plugin-webview": "file:{{{ability-plugin-har-root-rel-webview}}}",
+    "@ohos-rs/ability-plugin-window": "file:{{{ability-plugin-har-root-rel-window}}}"
   }
 }

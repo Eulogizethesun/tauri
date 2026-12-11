@@ -64,6 +64,9 @@ openharmony-ability = { path = "../../../../openharmony-ability/crates/ability" 
 openharmony-ability-plugin-webview = { path = "../../../../openharmony-ability/crates/plugin-webview" }
 # set_ime_position_test facade call (D3.8 direct-await version)
 openharmony-ability-plugin-window = { path = "../../../../openharmony-ability/crates/plugin-window" }
+# Coverage-build fault injection (openharmony-ability #145 split it out of the
+# core ability crate into its own plugin crate + ArkTS `@ohos-rs/ability-plugin-fault-injection`).
+openharmony-ability-plugin-fault-injection = { path = "../../../../openharmony-ability/crates/plugin-fault-injection", optional = true }
 tauri-plugin-dialog = { path = "../../../../plugins-workspace/plugins/dialog" }
 tauri-plugin-single-instance = { path = "../../../../plugins-workspace/plugins/single-instance" }
 tauri-plugin-global-shortcut = { path = "../../../../plugins-workspace/plugins/global-shortcut" }
@@ -122,4 +125,4 @@ devtools = ["tauri/devtools"]
 cov-dump = []
 # Fault injection commands (OHOS only). Enables invoke('fault_injection_set_rule')
 # and invoke('fault_injection_clear') to inject bridge call failures for coverage.
-fault-injection = ["openharmony-ability/fault-injection"]
+fault-injection = ["dep:openharmony-ability-plugin-fault-injection"]

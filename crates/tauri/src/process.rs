@@ -127,7 +127,7 @@ pub fn restart(env: &Env) -> ! {
         .as_ref()
         .ok_or_else(|| "main thread N-API Env not available".to_string())?;
       app
-        .restart(env)
+        .restart_application(env)
         .map_err(|e| format!("restartApp bridge call failed: {e}"))
     })()
     .err();

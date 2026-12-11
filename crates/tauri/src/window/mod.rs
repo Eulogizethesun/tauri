@@ -1063,6 +1063,22 @@ impl<R: Runtime, M: Manager<R>> WindowBuilder<'_, R, M> {
   }
 }
 
+/// OpenHarmony specific APIs
+#[cfg(target_env = "ohos")]
+impl<R: Runtime> Window<R> {
+  /// Returns the OHOS OS-level window ID (0 for the main UIAbility window,
+  /// >0 for SubWindow sub-windows and subsequent UIAbility instances), or
+  /// `None` when the window no longer resolves to a live OS window.
+  ///
+  /// Since openharmony-ability #145 the window id is pre-allocated by
+  /// `create_os_window` for every non-primary window and carried by the
+  /// runtime dispatcher; there is no label→id registry anymore, so callers
+  /// must hold the window handle rather than look it up by label.
+  pub fn ohos_window_id(&self) -> Option<i64> {
+    self.window.dispatcher.ohos_window_id().ok().flatten()
+  }
+}
+
 /// iOS specific APIs
 #[cfg(target_os = "ios")]
 impl<R: Runtime, M: Manager<R>> WindowBuilder<'_, R, M> {

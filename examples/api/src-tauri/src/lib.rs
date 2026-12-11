@@ -116,6 +116,26 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
 
   let mut builder = builder;
 
+  // OHOS fault-injection bridge plugin (coverage builds). openharmony-ability
+  // #145 moved the registry out of the ability crate into a standalone plugin
+  // crate, so the host must declare it explicitly; it has to happen before
+  // `Builder::build` -> `tauri::ohos::init()`, whose registry snapshot the
+  // ArkTS `configurePlugins` handshake reads.
+  #[cfg(all(target_env = "ohos", feature = "fault-injection"))]
+  match tauri::ohos::APP.lock() {
+    Ok(guard) => match guard.as_ref() {
+      Some(ohos_app) => {
+        if let Err(e) = ohos_app.register_plugin(
+          openharmony_ability_plugin_fault_injection::FaultInjectionBridgePlugin,
+        ) {
+          log::error!("[api] failed to register FaultInjectionBridgePlugin: {e}");
+        }
+      }
+      None => log::error!("[api] OpenHarmonyApp not initialized; fault injection unavailable"),
+    },
+    Err(e) => log::error!("[api] APP mutex poisoned: {e}"),
+  }
+
   #[cfg(not(target_env = "ohos"))]
   {
     builder = builder
