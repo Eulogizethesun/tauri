@@ -5,7 +5,11 @@
 
 mod category;
 mod kmp;
-#[cfg(target_os = "linux")]
+// OHOS targets report `target_os = "linux"` with `target_env = "ohos"`, but
+// the Linux bundlers (deb/rpm/AppImage) are not part of an OHOS build and some
+// of their helpers are gated out for OHOS in `utils::fs_utils`. Excluding the
+// module keeps the callers and the implementations under the same condition.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -178,11 +182,11 @@ pub fn bundle_project(settings: &Settings) -> crate::Result<Vec<Bundle>> {
       // don't restrict to windows as NSIS installers can be built in linux+macOS using cargo-xwin
       PackageType::Nsis => windows::nsis::bundle_project(settings, false)?,
 
-      #[cfg(target_os = "linux")]
+      #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
       PackageType::Deb => linux::debian::bundle_project(settings)?,
-      #[cfg(target_os = "linux")]
+      #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
       PackageType::Rpm => linux::rpm::bundle_project(settings)?,
-      #[cfg(target_os = "linux")]
+      #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
       PackageType::AppImage => linux::appimage::bundle_project(settings)?,
       _ => {
         log::warn!("ignoring {}", package_type.short_name());
