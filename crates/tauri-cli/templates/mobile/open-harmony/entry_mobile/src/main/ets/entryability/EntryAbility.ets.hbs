@@ -1,7 +1,28 @@
 import {
   NativeAbility,
-  allBridgePlugins,
+  LazyPlugin,
 } from '@ohos-rs/ability'
+// openharmony-ability #145 split every bridge plugin into its own package
+// (`@ohos-rs/ability-plugin-*`); the core package no longer exports the
+// aggregate `allBridgePlugins` array, so this host lists its factories here.
+// The coverage matches the former aggregate minus the plugins removed
+// upstream (GlobalShortcut, WebviewUrl, WebviewCookie) plus WebviewSync.
+import { AccessibilityPlugin } from '@ohos-rs/ability-plugin-accessibility'
+import { AccountPlugin } from '@ohos-rs/ability-plugin-account'
+import { AppControlPlugin } from '@ohos-rs/ability-plugin-app-control'
+import { AutostartPlugin } from '@ohos-rs/ability-plugin-autostart'
+import { ClipboardPlugin } from '@ohos-rs/ability-plugin-clipboard'
+import { DeepLinkPlugin } from '@ohos-rs/ability-plugin-deep-link'
+import { FaultInjectionPlugin } from '@ohos-rs/ability-plugin-fault-injection'
+import { FilesPlugin } from '@ohos-rs/ability-plugin-files'
+import { MenuPlugin } from '@ohos-rs/ability-plugin-menu'
+import { PermissionPlugin } from '@ohos-rs/ability-plugin-permission'
+import { ResourcePlugin } from '@ohos-rs/ability-plugin-resource'
+import { StatusbarPlugin } from '@ohos-rs/ability-plugin-statusbar'
+import { UpdaterPlugin } from '@ohos-rs/ability-plugin-updater'
+import { UrlPlugin } from '@ohos-rs/ability-plugin-url'
+import { WebviewPlugin, WebviewSyncPlugin } from '@ohos-rs/ability-plugin-webview'
+import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
 import Want from '@ohos.app.ability.Want'
 import { AbilityConstant } from '@kit.AbilityKit';
 import window from '@ohos.window';
@@ -50,22 +71,49 @@ export default class EntryAbility extends NativeAbility {
   // native module's ApplicationLifecycle.bridgePlugins; BridgeHostRegistry.prepare installs
   // them into every module host for this Ability session. Separate from the Tauri JS-layer
   // plugins below (PluginManager), which are a different transport (Rust<->JS).
-  // `allBridgePlugins` is exported by `@ohos-rs/ability` and covers every bridge
-  // plugin it ships — new bridge plugins flow in with the package, without
-  // regenerating this file. The factories are stateless, so sharing the array
-  // across Ability instances is safe (each host calls create() for its own
-  // plugin instances).
-  public bridgePlugins = allBridgePlugins
+  // Factories are lazy and stateless, so one array per Ability instance is safe.
+  public bridgePlugins = [
+    new LazyPlugin(() => new AccessibilityPlugin()),
+    new LazyPlugin(() => new PermissionPlugin()),
+    new LazyPlugin(() => new AppControlPlugin()),
+    new LazyPlugin(() => new FilesPlugin()),
+    new LazyPlugin(() => new ResourcePlugin()),
+    new LazyPlugin(() => new WindowPlugin()),
+    new LazyPlugin(() => new WebviewPlugin()),
+    new LazyPlugin(() => new WebviewSyncPlugin()),
+    new LazyPlugin(() => new UrlPlugin()),
+    new LazyPlugin(() => new ClipboardPlugin()),
+    new LazyPlugin(() => new DeepLinkPlugin()),
+    new LazyPlugin(() => new FaultInjectionPlugin()),
+    new LazyPlugin(() => new AutostartPlugin()),
+    new LazyPlugin(() => new MenuPlugin()),
+    new LazyPlugin(() => new StatusbarPlugin()),
+    new LazyPlugin(() => new AccountPlugin()),
+    new LazyPlugin(() => new UpdaterPlugin()),
+  ]
 
-  async onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): Promise<void> {
+  onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     console.info('[Tauri] ===== EntryAbility onCreate =====');
-    await super.onCreate(want, launchParam);
-    console.info('[Tauri] ===== super.onCreate done =====');
-    if (!EntryAbility.pluginsInitialized) {
-      await this.initTauriPlugins();
-      EntryAbility.pluginsInitialized = true;
-    }
-    this.handleNotificationAction(want);
+    super.onCreate(want, launchParam);
+    // openharmony-ability #145 made NativeAbility.onCreate synchronous: session
+    // initialization (which builds the Rust side and fills its plugin registry)
+    // is queued instead of awaited. Enqueue a no-op behind that work and wait
+    // for the lifecycle queue to settle; otherwise tauri_init_plugins below can
+    // observe an empty registry and every ArkTS mobile plugin is missing at
+    // runtime. (`enqueueLifecycleOperation` returns `queue.settled()`.)
+    void (async (): Promise<void> => {
+      try {
+        await this.enqueueLifecycleOperation('tauri-plugin-init-barrier', async (): Promise<void> => {});
+      } catch (e) {
+        console.warn('[Tauri] lifecycle barrier failed: ' + (e as Error).message);
+      }
+      console.info('[Tauri] ===== super.onCreate done =====');
+      if (!EntryAbility.pluginsInitialized) {
+        await this.initTauriPlugins();
+        EntryAbility.pluginsInitialized = true;
+      }
+      this.handleNotificationAction(want);
+    })();
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -146,8 +194,20 @@ export default class EntryAbility extends NativeAbility {
         const initPlugins = nativeModule.tauri_init_plugins ?? nativeModule.tauriInitPlugins;
         if (initPlugins != null) {
           console.info('[Tauri] Calling initPlugins');
-          const pluginsJson = initPlugins(pluginManager);
-          const plugins: PluginConfig[] = JSON.parse(pluginsJson) as PluginConfig[];
+          let pluginsJson = initPlugins(pluginManager);
+          let plugins: PluginConfig[] = JSON.parse(pluginsJson) as PluginConfig[];
+
+          // Defensive fallback for the #145 async session lifecycle: the Rust
+          // registry is filled while session initialization runs, so an empty
+          // list with a non-empty static registry means the race was lost.
+          // Poll briefly rather than silently loading zero plugins.
+          let attempts = 0;
+          while (plugins.length === 0 && STATIC_PLUGINS.size > 0 && attempts < 12) {
+            await new Promise<void>((resolve) => setTimeout(() => resolve(), 25));
+            pluginsJson = initPlugins(pluginManager);
+            plugins = JSON.parse(pluginsJson) as PluginConfig[];
+            attempts++;
+          }
 
           console.info('[Tauri] Loading ' + plugins.length + ' plugins');
 

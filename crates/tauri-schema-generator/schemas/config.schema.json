@@ -375,12 +375,12 @@
           "type": "boolean"
         },
         "focus": {
-          "description": "Whether the window will be initially focused or not.",
+          "description": "Whether the window will be initially focused or not.\n\n ## Platform-specific\n\n - **OHOS:** Creation-time `focus: false` is ignored; the window keeps its\n   system-default focusability (keyboard events and input-method binding\n   work). To make the window persistently unfocusable, call\n   `set_focusable(false)` after creation. Note that `set_focus` cannot\n   transfer a sub-window's input focus (it only raises the window).",
           "default": true,
           "type": "boolean"
         },
         "focusable": {
-          "description": "Whether the window will be focusable or not.",
+          "description": "Whether the window will be focusable or not.\n\n ## Platform-specific\n\n - **OHOS:** Not consumed at creation time; call `set_focusable` at\n   runtime for persistent focusability control.",
           "default": true,
           "type": "boolean"
         },

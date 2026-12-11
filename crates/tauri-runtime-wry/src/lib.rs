@@ -146,7 +146,9 @@ pub fn set_ohos_app(app: &openharmony_ability::OpenHarmonyApp) {
   // in EntryAbility's `bridgePlugins` list, but without registering the Rust
   // side here, `create` fails with "not installed for '<module>'". This mirrors
   // how tray-icon's `set_ohos_app` registers StatusBarBridgePlugin/MenuBridgePlugin.
-  if let Err(e) = app.register_plugin(wry::WebviewBridgePlugin) {
+  // openharmony-ability #145 turned the plugin into a stateful struct that owns
+  // its native event routes, hence `new()` instead of the former unit value.
+  if let Err(e) = app.register_plugin(wry::WebviewBridgePlugin::new()) {
     log::error!("[WRY] failed to register WebviewBridgePlugin: {}", e);
   }
   // Register the Rust-side Window bridge plugin (id="ohos.window"). tao's OHOS window ops
