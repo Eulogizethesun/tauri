@@ -369,6 +369,17 @@ export const ohosGapTests: TestCase[] = [
         console.log(`[clipboard.writeHtml] readText after writeHtml → "${back}" (expected "${marker}")`);
       } catch (e) {
         if (isMissing(e)) skip(`clipboard writeHtml/readText not available (pre-task1): ${e}`);
+        // OHOS without the restricted READ_PASTEBOARD grant: the ArkTS bridge
+        // reads empty, the native transport surfaces the service rejection
+        // ("Call system api failed: 201 …") — both are the documented
+        // platform limitation, so skip honestly instead of failing.
+        const m = String((e as Error)?.message ?? e);
+        if (m.includes('READ_PASTEBOARD') || m.includes('Call system api failed: 201')) {
+          const { platform } = await import('@tauri-apps/plugin-os');
+          if (platform() === 'ohos') {
+            skip('readText denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          }
+        }
         throw e;
       }
     },

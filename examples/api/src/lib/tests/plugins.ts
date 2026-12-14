@@ -13,15 +13,18 @@ function isMissing(e: unknown): boolean {
 
 /**
  * OHOS pasteboard reads require the restricted READ_PASTEBOARD permission
- * (user_grant, signing-profile-ACL-gated). Without the grant the pasteboard
- * service rejects even the app's own just-written data and getData() resolves
- * empty, so readImage surfaces "clipboard does not contain an image" right
- * after a successful writeImage. Same degradation contract as the readText
- * round-trip test (empty read ⇒ honest skip, not a failed round-trip); with
- * the grant (and on desktop) the byte-exact assertions still hold.
+ * (user_grant, signing-profile-ACL-gated). Two transports express the missing
+ * grant differently: the ArkTS bridge resolves an empty snapshot (empty
+ * string / "clipboard does not contain an image"), while the native transport
+ * surfaces the pasteboard service rejection as a diagnostic error ("Call
+ * system api failed: 201 … check READ_PASTEBOARD and signing profile ACL").
+ * Both mean "the app has no read grant" ⇒ honest skip, not a failed
+ * round-trip; with the grant (and on desktop) the byte-exact assertions
+ * still hold.
  */
 async function isOhosClipboardReadDenied(e: unknown): Promise<boolean> {
-  if (!String((e as Error)?.message ?? e).includes('does not contain an image')) {
+  const m = String((e as Error)?.message ?? e);
+  if (!m.includes('does not contain an image') && !m.includes('READ_PASTEBOARD') && !m.includes('Call system api failed: 201')) {
     return false;
   }
   const { platform } = await import('@tauri-apps/plugin-os');
@@ -454,10 +457,19 @@ export const pluginTests: TestCase[] = [
       await writeText(testStr);
       if (platform() === 'ohos') {
         // OHOS: clipboard reads are permission-gated (READ_PASTEBOARD).
-        // Without the grant the bridge resolves with an empty string
-        // (known platform limitation #1) — skip honestly; with the grant
-        // the round-trip still holds.
-        const result = await readText();
+        // Without the grant the transport reports it either as an empty
+        // read (ArkTS bridge) or as the pasteboard service rejection
+        // (native transport, "…Call system api failed: 201…") — skip
+        // honestly in both shapes; with the grant the round-trip holds.
+        let result: string;
+        try {
+          result = await readText();
+        } catch (e) {
+          if (await isOhosClipboardReadDenied(e)) {
+            skip('readText denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          }
+          throw e;
+        }
         if (result === '') {
           skip('readText resolved empty (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         } else {
@@ -539,7 +551,7 @@ export const pluginTests: TestCase[] = [
       } catch (e) {
         if (isMissing(e)) skip(`clipboard readImage not available: ${e}`);
         if (await isOhosClipboardReadDenied(e)) {
-          skip('readImage observed an empty pasteboard (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          skip('readImage denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         }
         throw e;
       }
@@ -680,7 +692,7 @@ export const pluginTests: TestCase[] = [
       } catch (e) {
         if (isMissing(e)) skip(`clipboard readImage not available: ${e}`);
         if (await isOhosClipboardReadDenied(e)) {
-          skip('readImage observed an empty pasteboard (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          skip('readImage denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         }
         throw e;
       }
@@ -734,7 +746,7 @@ export const pluginTests: TestCase[] = [
       } catch (e) {
         if (isMissing(e)) skip(`clipboard readImage not available: ${e}`);
         if (await isOhosClipboardReadDenied(e)) {
-          skip('readImage observed an empty pasteboard (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          skip('readImage denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         }
         throw e;
       }

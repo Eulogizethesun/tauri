@@ -723,7 +723,20 @@ impl WindowEventWrapper {
       TaoWindowEvent::Moved(position) => {
         WindowEvent::Moved(PhysicalPositionWrapper(*position).into())
       }
-      TaoWindowEvent::Destroyed => WindowEvent::Destroyed,
+      TaoWindowEvent::Destroyed => {
+        // OHOS: the destruction-confirmation executor owns the single
+        // user-facing Destroyed emission (design D2; idempotent on the store
+        // removal). Dispatching the raw tao Destroyed here as well would
+        // duplicate every confirmed destroy (regression R-1214: delta 2).
+        #[cfg(target_env = "ohos")]
+        {
+          return Self(None);
+        }
+        #[cfg(not(target_env = "ohos"))]
+        {
+          WindowEvent::Destroyed
+        }
+      },
       TaoWindowEvent::ScaleFactorChanged {
         scale_factor,
         new_inner_size,
