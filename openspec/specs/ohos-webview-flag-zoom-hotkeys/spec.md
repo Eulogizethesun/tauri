@@ -1,6 +1,6 @@
 # ohos-webview-flag-zoom-hotkeys Specification
 
-> ⚠️ **验证状态：代码已实现，真机验证未完成。** 代码见 `44e9bcc`（openharmony-ability）+ `9e3f8aa`（wry），TestRunner 有 Zoom OFF/ON 按钮。但 openspec change `ohos-webview-flag-zoom-hotkeys` 仍 ACTIVE（11/16，5 个设备验证 task TODO），spec 被提前合并到 `specs/`。待真机验证通过 + change archive 后去掉本标注。
+> **验证状态：真机验证已完成（2026-12-15，device 3QC0124C11000038，调试版 + 发布版）。** 代码见 `44e9bcc`（openharmony-ability）+ `9e3f8aa`（wry），引擎键盘/滚轮组合缩放固定关闭见 openharmony-ability `bdb00e3c`（`.zoomControlAccess(false)`）。openspec change `ohos-webview-flag-zoom-hotkeys` 的 5 项设备验证 task 已全部完成（见 change 内 tasks.md §3）。change 归档后去掉本标注。
 
 ## Purpose
 让 wry 的 `zoom_hotkeys_enabled` 开关在 OHOS 后端真正禁用缩放热键。当前 OHOS 桌面端有两路缩放：
@@ -39,7 +39,7 @@
 - **THEN** 拦截器 SHALL 视为 `false`（即拦截原生缩放组合键）
 
 ### Requirement: onKeyPreIme SHALL block zoom combos when zoomHotkeys=false
-ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPreIme` 处理器 SHALL 在 `data.zoomHotkeys !== true` 且按下组合键属于 `ZOOM_HOTKEY_ACCELERATORS`（`ctrl+=`、`ctrl+-`、`ctrl+0`）时返回 `true` 消费事件，阻止其下发到 ArkWeb。当 `data.zoomHotkeys === true` 时 SHALL 不拦截，让 ArkWeb 原生处理（同时 Tauri 注入的 `zoom-hotkey.js` 也会响应，二者协同——JS 路径调用 `set_webview_zoom` IPC，原生路径由 ArkWeb 直接缩放；为避免双重缩放，详见下方协调 Requirement）。
+ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPreIme` 处理器 SHALL 在 `data.zoomHotkeys !== true` 且按下组合键属于 `ZOOM_HOTKEY_ACCELERATORS`（`ctrl+=`、`ctrl+-`、`ctrl+0`）时返回 `true` 消费事件，阻止其下发到 ArkWeb。当 `data.zoomHotkeys === true` 时 SHALL 不拦截，按键到达页面后由 Tauri 注入的 `zoom-hotkey.js` 执行缩放；ArkWeb 引擎键盘/滚轮组合缩放 SHALL 固定关闭（`.zoomControlAccess(false)`，见上文 2026-12-15 更正与下方协调 Requirement 方案 C），因此不存在双重缩放。
 
 #### Scenario: zoomHotkeys=false blocks Ctrl+=
 - **WHEN** `data.zoomHotkeys === false` 且用户按下 Ctrl+=（放大）
@@ -96,12 +96,12 @@ ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPre
 - **AND** SHALL NOT 被拦截
 
 ### Requirement: zoomHotkeys interception SHALL be desktop-only
-ArkWeb 原生 Ctrl+=/-/0 缩放仅在桌面形态（外接键盘）下有意义。mobile 形态下软键盘无 Ctrl 组合键，拦截无副作用但无必要。为与 Tauri JS 注入的 `cfg(desktop)` 门控对齐，onKeyPreIme 的 zoom 拦截 SHALL 仅在 `__openharmony_ability_is_desktop__` AppStorage 为 `true` 时生效；mobile 形态下 SHALL 不拦截（即便 `zoomHotkeys=false`，移动端本就无键盘热键触发场景）。
+键盘 Ctrl+=/-/0 缩放仅在桌面形态（外接键盘）下有意义。mobile 形态下软键盘无 Ctrl 组合键，拦截无副作用但无必要。为与 Tauri JS 注入的 `cfg(desktop)` 门控对齐，onKeyPreIme 的 zoom 拦截 SHALL 仅在 `__openharmony_ability_is_desktop__` AppStorage 为 `true` 时生效；mobile 形态下 SHALL 不拦截（即便 `zoomHotkeys=false`）。
 
 #### Scenario: mobile does not intercept zoom combos
 - **WHEN** `OHOS_DEVICE_TYPE=mobile`、`data.zoomHotkeys === false` 且外接键盘按下 Ctrl+=
 - **THEN** onKeyPreIme SHALL 不因 zoom 规则拦截（与 Tauri JS 不注入对齐）
-- **AND** ArkWeb SHALL 原生响应（mobile 端原生缩放通常也禁用，由 ArkWeb 自身决定）
+- **AND** ArkWeb 引擎组合键缩放 SHALL NOT 响应（`zoomControlAccess(false)` 对所有设备形态固定关闭）
 
 #### Scenario: desktop intercepts when flag false
 - **WHEN** `OHOS_DEVICE_TYPE=desktop`、`data.zoomHotkeys === false` 且用户按下 Ctrl+=
