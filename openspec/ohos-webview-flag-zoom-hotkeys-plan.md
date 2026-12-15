@@ -5,7 +5,7 @@
 **关联 spec**：`openspec/specs/ohos-webview-flag-zoom-hotkeys/spec.md`
 **取代**：`webview-desktop-features` spec 中「R91 Hotkey zoom works on OHOS desktop」旧结论（仅覆盖 JS 路径，未覆盖 flag=false 缺口）
 
-> **2026-12-15 完成与更正**：本计划已实施并在真机（3QC0124C11000038）验证完成。Phase 3「JS/原生双路协调」的最终结论与本文早期描述不同：引擎键盘/滚轮组合缩放固定关闭（`.zoomControlAccess(false)`，openharmony-ability `bdb00e3c`），flag=true 时缩放只由 `zoom-hotkey.js` 执行；flag=false 时 JS 不注入 + onKeyPreIme 拦截。以 spec 的 2026-12-15 更正块为准。
+> **2026-12-15 完成与更正**：本计划已实施并在真机（3QC0124C11000038）验证完成。Phase 3「JS/原生双路协调」的最终结论与本文早期描述不同：引擎键盘组合缩放固定关闭（`.zoomControlAccess(false)`，openharmony-ability `bdb00e3c`），flag=true 时缩放只由 `zoom-hotkey.js` 执行；flag=false 时 JS 不注入 + onKeyPreIme 拦截。以 spec 的 2026-12-15 更正块为准。
 
 ## 背景
 OHOS 桌面端缩放有两路：
