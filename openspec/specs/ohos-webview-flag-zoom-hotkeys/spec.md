@@ -20,7 +20,7 @@
 ## ADDED Requirements
 
 ### Requirement: wry OHOS SHALL forward zoom_hotkeys_enabled flag to the ArkTS create payload
-`InnerWebView::new_inner` SHALL 在解构 `WebViewAttributes` 时显式保留 `zoom_hotkeys_enabled` 字段（不再落入 `..` catch-all），并通过 `WebViewBuilder::zoom_hotkeys_enabled(bool)`（新增）转发给 `openharmony-ability`，最终写入 `WebviewCreatePayload.zoomHotkeys`（`plugins/webview/src/main/ets/WebviewPlugin.ets`）并经 `WindowManager.setWebviewFlags` 保存到 per-window 策略（`window_flags.ets`）供 ArkTS 读取。wry 路径的默认值 `false` 与 `WebViewAttributes::default()` 一致（ability 直调省略字段时 ETS 侧缺省为 true，见下方 optional 场景的实现现状注）。
+`InnerWebView::new_inner` SHALL 在解构 `WebViewAttributes` 时显式保留 `zoom_hotkeys_enabled` 字段（不再落入 `..` catch-all），并通过 `WebViewBuilder::zoom_hotkeys_enabled(bool)`（新增）转发给 `openharmony-ability`，最终写入 `WebviewCreatePayload.zoomHotkeys`（`plugins/webview/src/main/ets/WebviewPlugin.ets`）并经 `WindowManager.setWebviewFlags` 保存到 per-window 策略（`window_flags.ets`）供 ArkTS 读取。wry 路径的默认值 `false` 与 `WebViewAttributes::default()` 一致（ability 直调省略字段时 ETS 侧缺省为 true，见下方 optional 场景的定案注）。
 
 #### Scenario: zoom_hotkeys_enabled(false) reaches ArkTS
 - **WHEN** 开发者创建 OHOS webview 且 `zoom_hotkeys_enabled = false`
@@ -36,9 +36,12 @@
 
 #### Scenario: zoomHotkeys field optional
 - **WHEN** 创建载荷未提供 `zoomHotkeys`
-- **THEN** 拦截器 SHALL 视为 `false`（即拦截缩放组合键）
+- **THEN** 拦截器 SHALL 视为 `true`（放行按键），与 `isZoomHotkeysEnabled` 的缺省 `?? true` 一致
+- **AND** 放行按键 SHALL NOT 产生引擎缩放（引擎键盘组合缩放已在构建处固定关闭）；仅当宿主注入了自己的 polyfill 时才可能缩放
 
-> **实现现状（2026-12-15 复核）**：`isZoomHotkeysEnabled` 的缺省是 `?? true`（放行），与上面的 SHALL 相反；经 wry/tauri 的路径总是显式传值（`create_req.zoom_hotkeys = Some(bool)`），本场景只在直接调用 ability 时可达。是否把缺省收紧为 `false` 待决策——见 `window_flags.ets` 与 `WebviewPlugin.ets` 的注释。
+> **2026-12-15 定案**：原 SHALL（缺省视为 `false` 拦截）写于引擎键盘缩放仍开启的时期；引擎路径固定关闭后，缺省放行不再带来引擎缩放，且经 wry/tauri 的路径总是显式传值（`create_req.zoom_hotkeys = Some(bool)`），本场景只在直接调用 ability 时可达。故契约与 `?? true` 对齐，不改代码缺省。
+
+> **foreign-tree / native-target mounts（2026-12-15 复核）**：`create-native`（外部树挂载，带 native targetId）没有可靠的目标窗口，因此不写入 per-window 标志，沿用 map-miss 缺省（放行按键）。引擎键盘组合缩放已固定关闭，这类 webview 不会因此缩放；wry/tauri 走普通 `create`（`nativeTarget === null`），标志总会写入。
 
 ### Requirement: onKeyPreIme SHALL block zoom combos when zoomHotkeys=false
 ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPreIme` 处理器 SHALL 在 `data.zoomHotkeys !== true` 且按下组合键属于 `ZOOM_HOTKEY_ACCELERATORS`（`ctrl+=`、`ctrl+-`、`ctrl+0`）时返回 `true` 消费事件，阻止其下发到 ArkWeb。当 `data.zoomHotkeys === true` 时 SHALL 不拦截，按键到达页面后由 Tauri 注入的 `zoom-hotkey.js` 执行缩放；ArkWeb 引擎键盘组合缩放 SHALL 固定关闭（`.zoomControlAccess(false)`，见上文 2026-12-15 更正与下方协调 Requirement 方案 C），因此不存在双重缩放。
@@ -97,15 +100,17 @@ ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPre
 - **THEN** webview SHALL 缩放到 1.5 倍
 - **AND** SHALL NOT 被拦截
 
-### Requirement: zoomHotkeys interception SHALL be desktop-only
-键盘 Ctrl+=/-/0 缩放仅在桌面形态（外接键盘）下有意义。mobile 形态下软键盘无 Ctrl 组合键，拦截无副作用但无必要。为与 Tauri JS 注入的 `cfg(desktop)` 门控对齐，onKeyPreIme 的 zoom 拦截 SHALL 仅在 `__openharmony_ability_is_desktop__` AppStorage 为 `true` 时生效；mobile 形态下 SHALL 不拦截（即便 `zoomHotkeys=false`）。
+### Requirement: zoomHotkeys interception SHALL apply on every device form (no desktop gate)
+键盘 Ctrl+=/-/0 缩放仅在外接键盘场景下有意义，但 onKeyPreIme 拦截不按 `__openharmony_ability_is_desktop__` 门控（2026-12-15 定案，撤销原 desktop-only 要求）：
 
-> **实现现状（2026-12-15 复核）**：拦截链未按 `__openharmony_ability_is_desktop__` 门控（主窗/浮窗 onKeyPreIme 与菜单键口均无形态判断），mobile 形态同样消费组合键。后果有限：mobile 软键盘无 Ctrl；外接键盘且 `zoomHotkeys=false` 时页面收不到 keydown，缩放结果与桌面一致（零缩放）。是否补门控待决策。
+- mobile 软键盘没有 Ctrl 组合键，拦截无实际影响；
+- 外接键盘且 `zoomHotkeys=false` 时，拦截（页面收不到 keydown）与放行（页面收到 keydown 但不缩放，引擎组合已关闭）的结果一致，都是零缩放；
+- 门控依赖 AppStorage 的初始化时序：若按键先于 `__openharmony_ability_is_desktop__` 写入，桌面端会被误判为 mobile 而漏拦截，风险高于收益。
 
-#### Scenario: mobile does not intercept zoom combos
+#### Scenario: mobile with external keyboard consumes when flag false
 - **WHEN** `OHOS_DEVICE_TYPE=mobile`、`data.zoomHotkeys === false` 且外接键盘按下 Ctrl+=
-- **THEN** onKeyPreIme SHALL 不因 zoom 规则拦截（与 Tauri JS 不注入对齐）
-- **AND** ArkWeb 引擎组合键缩放 SHALL NOT 响应（`zoomControlAccess(false)` 对所有设备形态固定关闭）
+- **THEN** onKeyPreIme SHALL 拦截（与桌面一致）
+- **AND** webview 缩放（引擎路径与宿主 polyfill 路径）SHALL NOT 改变
 
 #### Scenario: desktop intercepts when flag false
 - **WHEN** `OHOS_DEVICE_TYPE=desktop`、`data.zoomHotkeys === false` 且用户按下 Ctrl+=
