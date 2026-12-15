@@ -2153,6 +2153,9 @@ pub struct WindowConfig {
   /// - **Windows**: Controls WebView2's [`IsZoomControlEnabled`](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2settings?view=webview2-winrt-1.0.2420.47#iszoomcontrolenabled) setting.
   /// - **MacOS / Linux**: Injects a polyfill that zooms in and out with `ctrl/command` + `-/=`,
   /// 20% in each step, ranging from 20% to 1000%. Requires `webview:allow-set-webview-zoom` permission
+  /// - **OHOS (desktop)**: Injects the same `ctrl` + `-/=`/`0` polyfill, which zooms through
+  /// `set_webview_zoom`; `false` disables the shortcuts through the ArkUI key intercept. The
+  /// engine's own Ctrl combo zoom is pinned off at webview build (`zoomControlAccess`, API 22+).
   ///
   /// - **Android / iOS**: Unsupported.
   #[serde(default, alias = "zoom-hotkeys-enabled")]

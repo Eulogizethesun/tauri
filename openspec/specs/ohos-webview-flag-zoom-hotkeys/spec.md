@@ -1,45 +1,47 @@
 # ohos-webview-flag-zoom-hotkeys Specification
 
-> **验证状态：真机验证已完成（2026-12-15，device 3QC0124C11000038，调试版 + 发布版）。** 代码见 `44e9bcc`（openharmony-ability）+ `9e3f8aa`（wry），引擎键盘/滚轮组合缩放固定关闭见 openharmony-ability `bdb00e3c`（`.zoomControlAccess(false)`）。openspec change `ohos-webview-flag-zoom-hotkeys` 的 5 项设备验证 task 已全部完成（见 change 内 tasks.md §3）。change 归档后去掉本标注。
+> **验证状态：真机验证已完成（2026-12-15，device 3QC0124C11000038，调试版 + 发布版）。** 代码见 `44e9bcc`（openharmony-ability）+ `9e3f8aa`（wry），引擎键盘组合缩放固定关闭见 openharmony-ability `bdb00e3c`（`.zoomControlAccess(false)`）。openspec change `ohos-webview-flag-zoom-hotkeys` 的 5 项设备验证 task 已全部完成（见 change 内 tasks.md §3）。change 归档后去掉本标注。
 
 ## Purpose
-让 wry 的 `zoom_hotkeys_enabled` 开关在 OHOS 后端真正禁用缩放热键。当前 OHOS 桌面端有两路缩放：
-1. Tauri 注入的 `zoom-hotkey.js`（`crates/tauri/src/manager/webview.rs:562-581`，`cfg(all(desktop, not(target_os = "windows")))`）——该路径**已正确**尊重 `zoom_hotkeys_enabled`：`false` 时不注入 JS。
-2. ArkWeb 引擎原生支持 Ctrl+= / Ctrl+- / Ctrl+0 缩放——该路径**不受 flag 控制**，即便 `zoom_hotkeys_enabled=false`，ArkWeb 仍会响应这些组合键。
+让 wry 的 `zoom_hotkeys_enabled` 开关在 OHOS 后端真正禁用缩放热键。OHOS 上键盘缩放组合键（Ctrl+= / Ctrl+- / Ctrl+0）涉及两路实现：
+1. Tauri 注入的 `zoom-hotkey.js`（`crates/tauri/src/manager/webview.rs:567-586`，`cfg(all(desktop, not(target_os = "windows")))`）——尊重 `zoom_hotkeys_enabled`：`false` 时不注入 JS；`true` 时由它按绝对目标调用 `set_webview_zoom` 执行缩放（含 Ctrl+0 重置）。
+2. ArkWeb 引擎自己的组合键缩放——历史上不受 flag 控制。2026-12-15 真机实测（见下）后已固定关闭：`plugins/webview/src/main/ets/WebviewPlugin.ets` 的 Web 构建处 `.zoomControlAccess(false)`，引擎不再执行键盘组合缩放。
 
-契约差距 = 第 2 路无法禁用。本 spec 通过「flag 转发 + ArkUI onKeyPreIme 拦截 Ctrl+=/-/0」使 `false` 真正禁用原生缩放热键，`true` 维持 ArkWeb 原生行为（JS 路径由 Tauri 自行注入）。
+契约 = flag 转发 + ArkUI onKeyPreIme 拦截，实现「`false` 真正禁用；`true` 时只由 polyfill 执行」。
 
-本 spec 取代 `webview-desktop-features` spec 中 "R91 Hotkey zoom works on OHOS desktop" 的旧结论——该结论称「已实现」仅覆盖 JS 路径，未覆盖 flag=false 时 ArkWeb 原生热键仍生效的缺口。
+本 spec 取代 `webview-desktop-features` spec 中 "R91 Hotkey zoom works on OHOS desktop" 的旧结论——该结论称「已实现」仅覆盖 JS 路径，未覆盖 flag=false 时热键仍生效的缺口。
 
 > **2026-12-15 实测更正（device 3QC0124C11000038）**：上文对「第 2 路」的行为描述不准确。实测结论：
 > - 引擎收到热键后只记 `HandleZoomEventWithInput` / `ContentsZoomChange` 日志，其缩放为**相对步进且延迟落地**——单独按键（无 JS 注入时连按 5 次）vvs 恒 1.0，不产生任何应用级缩放；
-> - 有 JS 注入时引擎的延迟步进会在后续 scale change 之后叠加到 polyfill 已设定的绝对目标上：M27-08 8 轮复现 3 轮异常（`100->120 / 120->100 / 100->120`，末段无 `set-zoom` 桥调用；另一轮放大落到 144%）。
-> - 因此「true 维持 ArkWeb 原生行为」不可用；正确做法是引擎键盘/滚轮组合缩放**固定关闭**（`.zoomControlAccess(false)`，`WebviewPlugin.ets` Web 构建处），缩放动作只来自 Tauri 的 `zoom-hotkey.js`（flag=true）或 onKeyPreIme 拦截（flag=false，零缩放）。`zoomAccess(true)` 保留手势与 `zoom()`/`zoomIn()`/`zoomOut()` 程序化缩放。
+> - 有 JS 注入时引擎的延迟步进会在后续 scale change 之后叠加到 polyfill 已设定的绝对目标上：M27-08 8 轮复现 3 轮异常（其中一轮的日志序列为 `100->120 / 120->100 / 100->120`，末段无 `set-zoom` 桥调用；另一轮放大落到 144%）。
+> - 因此「true 维持 ArkWeb 原生行为」不可用；正确做法是引擎键盘组合缩放**固定关闭**（`.zoomControlAccess(false)`，`WebviewPlugin.ets` Web 构建处；Ctrl+滚轮缩放由 tauri 的 polyfill 监听处理），缩放动作只来自 Tauri 的 `zoom-hotkey.js`（flag=true）或 onKeyPreIme 拦截（flag=false，零缩放）。`zoomAccess(true)` 保留手势与 `zoom()`/`zoomIn()`/`zoomOut()` 程序化缩放。
 > - 由此 Ctrl+0 在 flag=true 时由 polyfill 处理（`zoomLevel = 1` → `set_webview_zoom(1.0)`），不再是「平台不适用」。
 
 ## ADDED Requirements
 
-### Requirement: wry OHOS SHALL forward zoom_hotkeys_enabled flag to WebviewInitData
-`InnerWebView::new_inner` SHALL 在解构 `WebViewAttributes` 时显式保留 `zoom_hotkeys_enabled` 字段（不再落入 `..` catch-all），并通过 `WebViewBuilder::zoom_hotkeys_enabled(bool)`（新增）转发给 `openharmony-ability`，最终写入 `WebviewInitData.zoomHotkeys` 字段供 ArkTS 读取。默认值 `false` 与 `WebViewAttributes::default()` 一致。
+### Requirement: wry OHOS SHALL forward zoom_hotkeys_enabled flag to the ArkTS create payload
+`InnerWebView::new_inner` SHALL 在解构 `WebViewAttributes` 时显式保留 `zoom_hotkeys_enabled` 字段（不再落入 `..` catch-all），并通过 `WebViewBuilder::zoom_hotkeys_enabled(bool)`（新增）转发给 `openharmony-ability`，最终写入 `WebviewCreatePayload.zoomHotkeys`（`plugins/webview/src/main/ets/WebviewPlugin.ets`）并经 `WindowManager.setWebviewFlags` 保存到 per-window 策略（`window_flags.ets`）供 ArkTS 读取。wry 路径的默认值 `false` 与 `WebViewAttributes::default()` 一致（ability 直调省略字段时 ETS 侧缺省为 true，见下方 optional 场景的实现现状注）。
 
 #### Scenario: zoom_hotkeys_enabled(false) reaches ArkTS
 - **WHEN** 开发者创建 OHOS webview 且 `zoom_hotkeys_enabled = false`
-- **THEN** `WebviewInitData.zoomHotkeys` SHALL 为 `false`
+- **THEN** `WebviewCreatePayload.zoomHotkeys` SHALL 为 `false`
 - **AND** Rust 端 SHALL 不再静默丢弃该字段
 
 #### Scenario: zoom_hotkeys_enabled(true) reaches ArkTS
 - **WHEN** 开发者调用 `.with_zoom_hotkeys(true)` 创建 OHOS webview
-- **THEN** `WebviewInitData.zoomHotkeys` SHALL 为 `true`
+- **THEN** `WebviewCreatePayload.zoomHotkeys` SHALL 为 `true`
 
-### Requirement: WebviewInitData SHALL add zoomHotkeys field
-`DefaultWebview.ets` 的 `WebviewInitData` 接口 SHALL 新增 `zoomHotkeys?: boolean` 字段（默认 `false`）。该字段在 `addWebview`/`createWebview` 路径下被保留进 `WebviewNodeData`，供 `onKeyPreIme` 拦截器读取。
+### Requirement: the ArkTS create payload SHALL carry the zoomHotkeys field
+`WebviewCreatePayload`（`plugins/webview/src/main/ets/WebviewPlugin.ets`）SHALL 带 `zoomHotkeys?: boolean | null` 字段。该字段在 create 路径下经 `WindowManager.setWebviewFlags` 保存进 per-window 策略表，供 onKeyPreIme 拦截器读取。
 
 #### Scenario: zoomHotkeys field optional
-- **WHEN** `WebviewInitData` 未提供 `zoomHotkeys`
-- **THEN** 拦截器 SHALL 视为 `false`（即拦截原生缩放组合键）
+- **WHEN** 创建载荷未提供 `zoomHotkeys`
+- **THEN** 拦截器 SHALL 视为 `false`（即拦截缩放组合键）
+
+> **实现现状（2026-12-15 复核）**：`isZoomHotkeysEnabled` 的缺省是 `?? true`（放行），与上面的 SHALL 相反；经 wry/tauri 的路径总是显式传值（`create_req.zoom_hotkeys = Some(bool)`），本场景只在直接调用 ability 时可达。是否把缺省收紧为 `false` 待决策——见 `window_flags.ets` 与 `WebviewPlugin.ets` 的注释。
 
 ### Requirement: onKeyPreIme SHALL block zoom combos when zoomHotkeys=false
-ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPreIme` 处理器 SHALL 在 `data.zoomHotkeys !== true` 且按下组合键属于 `ZOOM_HOTKEY_ACCELERATORS`（`ctrl+=`、`ctrl+-`、`ctrl+0`）时返回 `true` 消费事件，阻止其下发到 ArkWeb。当 `data.zoomHotkeys === true` 时 SHALL 不拦截，按键到达页面后由 Tauri 注入的 `zoom-hotkey.js` 执行缩放；ArkWeb 引擎键盘/滚轮组合缩放 SHALL 固定关闭（`.zoomControlAccess(false)`，见上文 2026-12-15 更正与下方协调 Requirement 方案 C），因此不存在双重缩放。
+ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPreIme` 处理器 SHALL 在 `data.zoomHotkeys !== true` 且按下组合键属于 `ZOOM_HOTKEY_ACCELERATORS`（`ctrl+=`、`ctrl+-`、`ctrl+0`）时返回 `true` 消费事件，阻止其下发到 ArkWeb。当 `data.zoomHotkeys === true` 时 SHALL 不拦截，按键到达页面后由 Tauri 注入的 `zoom-hotkey.js` 执行缩放；ArkWeb 引擎键盘组合缩放 SHALL 固定关闭（`.zoomControlAccess(false)`，见上文 2026-12-15 更正与下方协调 Requirement 方案 C），因此不存在双重缩放。
 
 #### Scenario: zoomHotkeys=false blocks Ctrl+=
 - **WHEN** `data.zoomHotkeys === false` 且用户按下 Ctrl+=（放大）
@@ -80,7 +82,7 @@ ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPre
 当 `zoom_hotkeys_enabled=true` 时，Tauri (`crates/tauri/src/manager/webview.rs`) 注入 `zoom-hotkey.js` 并注册 `set_webview_zoom` IPC。协调方案（2026-12-15 定为方案 C，A/B 均经真机实测否决）：
 - 方案 A（原推荐，**否决**）：去掉 JS 注入、依赖 ArkWeb 原生缩放。实测无 JS 时引擎连按 5 次 vvs 恒 1.0（只记日志、延迟不落地），功能全失效。
 - 方案 B（**否决**）：保留 JS、让 ArkWeb 原生 no-op。引擎路径无法在应用侧按 flag 关闭，且引擎延迟步进会叠加到 polyfill 的绝对目标上（M27-08 偶发 1.44/回弹）。
-- 方案 C（**采用**）：在 `WebviewPlugin.ets` 的 Web 组件构建处固定 `.zoomControlAccess(false)`，关闭引擎键盘/滚轮组合缩放（不影响手势与程序化缩放，`zoomAccess(true)` 保留），保留 tauri `zoom-hotkey.js` 注入。flag=true 时 polyfill 是唯一缩放执行者；flag=false 时 JS 不注入 + onKeyPreIme 拦截，彻底禁用缩放。
+- 方案 C（**采用**）：在 `WebviewPlugin.ets` 的 Web 组件构建处固定 `.zoomControlAccess(false)`，关闭引擎键盘组合缩放（不影响手势与程序化缩放，`zoomAccess(true)` 保留），保留 tauri `zoom-hotkey.js` 注入。flag=true 时 polyfill 是唯一缩放执行者；flag=false 时 JS 不注入 + onKeyPreIme 拦截，彻底禁用缩放。
 
 #### Scenario: no double zoom on OHOS desktop
 - **WHEN** `zoom_hotkeys_enabled=true` 且 OHOS desktop 用户按下 Ctrl+=
@@ -97,6 +99,8 @@ ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPre
 
 ### Requirement: zoomHotkeys interception SHALL be desktop-only
 键盘 Ctrl+=/-/0 缩放仅在桌面形态（外接键盘）下有意义。mobile 形态下软键盘无 Ctrl 组合键，拦截无副作用但无必要。为与 Tauri JS 注入的 `cfg(desktop)` 门控对齐，onKeyPreIme 的 zoom 拦截 SHALL 仅在 `__openharmony_ability_is_desktop__` AppStorage 为 `true` 时生效；mobile 形态下 SHALL 不拦截（即便 `zoomHotkeys=false`）。
+
+> **实现现状（2026-12-15 复核）**：拦截链未按 `__openharmony_ability_is_desktop__` 门控（主窗/浮窗 onKeyPreIme 与菜单键口均无形态判断），mobile 形态同样消费组合键。后果有限：mobile 软键盘无 Ctrl；外接键盘且 `zoomHotkeys=false` 时页面收不到 keydown，缩放结果与桌面一致（零缩放）。是否补门控待决策。
 
 #### Scenario: mobile does not intercept zoom combos
 - **WHEN** `OHOS_DEVICE_TYPE=mobile`、`data.zoomHotkeys === false` 且外接键盘按下 Ctrl+=

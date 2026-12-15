@@ -17,7 +17,7 @@
 
 ## 3. 验证（2026-12-15 设备完成，3QC0124C11000038）
 - [x] 3.1 `with_zoom_hotkeys(false)` + Ctrl+= → 不缩放（调试版实测 `visualViewport.scale` 恒 1.0；M27-07 绿臂过 + 红臂正确）
-- [x] 3.2 `with_zoom_hotkeys(true)` + Ctrl+= → 放大一档（1.0 → 1.2，由注入的 `zoom-hotkey.js` 执行 `set_webview_zoom`；ArkWeb 引擎键盘/滚轮组合缩放已固定 `.zoomControlAccess(false)` 关闭，不再是执行者——原「ArkWeb 原生缩放」措辞作废）
+- [x] 3.2 `with_zoom_hotkeys(true)` + Ctrl+= → 放大一档（1.0 → 1.2，由注入的 `zoom-hotkey.js` 执行 `set_webview_zoom`；ArkWeb 引擎键盘组合缩放已固定 `.zoomControlAccess(false)` 关闭，不再是执行者——原「ArkWeb 原生缩放」措辞作废）
 - [x] 3.3 `with_zoom_hotkeys(false)` + Ctrl+0 → 不重置（onKeyPreIme 拦截；keyCode:2000 实抓）
 - [x] 3.4 程序化 `controller.zoom()` 不受影响（M36-42/45 程序化缩放 PASS；`zoomAccess(true)` 保留）
 - [x] 3.5 keyCode/keyText 映射（= / - / 0 的 KEYCODE_* 形式）设备确认（Ctrl=2072、EQ=2058、MINUS=2057、0=2000，uinput 注入链路实测命中）
