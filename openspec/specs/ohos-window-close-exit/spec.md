@@ -1,5 +1,7 @@
 # ohos-window-close-exit Specification
 
+> ⚠️ **验证证据来自未提交工作树（2026-12-15）**：本 spec 记录的关闭链修复与真机复验引用 `tauri/crates/tauri-runtime-wry` 的未提交改动、`openharmony-ability/crates/ability/src/app.rs` 的 `pub` 改动、`tao/src/platform_impl/ohos/window.rs` 的关闭请求订阅补丁——这些改动均尚未提交。提交时须一并纳入，避免单独提交任一仓后编译中断。
+
 ## Purpose
 TBD - created by archiving change ohos-main-window-close-zombie. Update Purpose after archive.
 
@@ -12,7 +14,7 @@ TBD - created by archiving change ohos-main-window-close-zombie. Update Purpose 
 #### Scenario: 主窗 close 全链未 prevent
 
 - **WHEN** 前端对主窗调用 `getCurrent().close()` 且两级 veto 均未 prevent
-- **THEN** 进程退出(hilog 出现 terminateSelf 终止链,app 进程消亡);`WindowEvent::Destroyed` 在终止派发前恰派发一次;不存在窗口命令静默失效的窗口期
+- **THEN** 进程退出(hilog 出现 terminateSelf 终止链,app 进程消亡);RunEvent 级与窗口监听器级(`Window::on_window_event`)的 `WindowEvent::Destroyed` 均在终止派发前恰派发一次;不存在窗口命令静默失效的窗口期
 
 #### Scenario: 主窗 close 被 ExitRequested prevent
 
@@ -46,3 +48,8 @@ TBD - created by archiving change ohos-main-window-close-zombie. Update Purpose 
 
 - **WHEN** 在该文档中检索问题一相关陈述
 - **THEN** "单窗口应用完全不受影响"原句已修正,新条目含报告路径引用与修复语义描述
+
+## Known Limitations
+
+1. **OHOS 主窗 `Destroyed` 的派发时点是确认关闭后、退出请求提交前**：主窗 gate 在确认关闭（ExitRequested 未 veto）后、设置退出控制流之前派发 `RunEvent::WindowEvent(Destroyed)` 并投递给该窗口的 Rust 监听器（`Window::on_window_event`）；`terminateSelf` 随后才在循环销毁阶段执行。子窗口则在 OS 销毁确认后才派发。派发时窗口的 webview 已随 `manager.on_window_close` 从管理器摘除（主窗与子窗口相同），因此 JS 侧 `tauri://destroyed` 不会触发（无 webview 可送达），仅 Rust 监听器可见。实现过程中曾出现监听表同线程自锁（`on_close_requested_ohos` 的守卫跨越整个关闭链，gate 内再次 lock 即死锁；真机 3QC0124C11000038 表现为回调后主线程冻结、AAFwk 报 `THREAD_BLOCK_3S`），已通过收窄守卫作用域修复；2026-12-15 在主窗注册了 3 个窗口事件监听器（框架内建 per-window、window-state 插件、示例 app 的 on_window_event 各一）的调试构建上真机复验（同设备）：CloseRequested(main) 恰一次、ExitRequested code=None 恰一次、`Destroyed dispatched to 3 window event listener(s)`、terminateSelf 发出、进程 0.3s 内消亡、本应用零条 `THREAD_BLOCK`（同窗口期设备缓冲另有 5 条冻结报告属其他应用 com.richerfu.texune，按行内 bundleName 排除）。附带一处与桌面的顺序差异：OHOS 在派发 `Destroyed` 之前已把该窗口从 wry 内部的窗口存储（`WindowsStore`）摘除，桌面通用路径则先派发监听器、之后才摘除；因此 OHOS 上 Destroyed 监听器此刻调用窗口 getter（经 runtime 命令回查 wry 存储）会得到 Err，桌面在同一阶段仍能解析。tauri 管理器层的 window/webview 记账在回调阶段即被 `manager.on_window_close` 移除（两平台相同）；window-state 插件在 CloseRequested 阶段保存，不受影响。
+
