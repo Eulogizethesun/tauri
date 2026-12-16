@@ -1,16 +1,16 @@
 # ohos-webview-flag-zoom-hotkeys 实施计划
 
 **创建时间**：2026-07-20
-**功能描述**：让 wry `zoom_hotkeys_enabled` 在 OHOS 后端真正禁用缩放热键。最终实现：flag 经 wry 字段赋值转发到 ArkTS，flag=false 时页面级策略与 onKeyPreIme 拦截；flag=true 时引擎键盘组合缩放固定关闭、由 Tauri 注入的 `zoom-hotkey.js` 作为唯一执行者；菜单同组合键加速器在 flag=true 时放行给页面（菜单放行分支）。（2026-12-15 更正，以本文件顶部更正注为准）
+**功能描述**：让 wry `zoom_hotkeys_enabled` 在 OHOS 后端真正禁用缩放热键。最终实现：flag 经 wry 字段赋值转发到 ArkTS，flag=false 时页面级策略与 onKeyPreIme 拦截；flag=true 时引擎键盘组合缩放在 API 22+ 固定关闭（更低兼容 SDK 保持开启，见 spec Known Limitations 第 5 条）、由 Tauri 注入的 `zoom-hotkey.js` 作为唯一执行者；菜单同组合键加速器在 flag=true 时放行给页面（菜单放行分支）。（2026-12-15 更正，以本文件顶部更正注为准）
 **关联 spec**：`openspec/specs/ohos-webview-flag-zoom-hotkeys/spec.md`
 **取代**：`webview-desktop-features` spec 中「R91 Hotkey zoom works on OHOS desktop」旧结论（仅覆盖 JS 路径，未覆盖 flag=false 缺口）
 
-> **2026-12-15 完成与更正**：本计划已实施并在真机（3QC0124C11000038）验证完成——验证范围为**调试版、仅主窗口**，发布版未构建未验证，Float 子窗口未验证。Phase 3「JS/原生双路协调」的最终结论与本文早期描述不同：引擎键盘组合缩放固定关闭（`.zoomControlAccess(false)`，openharmony-ability `bdb00e3c`），flag=true 时缩放只由 `zoom-hotkey.js` 执行；flag=false 时 JS 不注入 + onKeyPreIme 拦截。方案 A（依赖引擎）与方案 B（保留 JS、引擎 no-op）均经真机实测否决。以 spec 的 2026-12-15 更正块为准。
+> **2026-12-15 完成与更正**：本计划已实施并在真机（3QC0124C11000038）验证完成——验证范围为**调试版、仅主窗口**，发布版未构建未验证，Float 子窗口未验证。Phase 3「JS/原生双路协调」的最终结论与本文早期描述不同：引擎键盘组合缩放固定关闭（`.zoomControlAccess(false)`，openharmony-ability `bdb00e3c`；2026-12-16 起该 pin 仅作用于 API 22+ 构建分支，见 `0b922787`），flag=true 时缩放只由 `zoom-hotkey.js` 执行；flag=false 时 JS 不注入 + onKeyPreIme 拦截。方案 A（依赖引擎）与方案 B（保留 JS、引擎 no-op）均经真机实测否决。以 spec 的 2026-12-15 更正块为准。
 
 ## 背景
 OHOS 桌面端缩放有两路：
 1. Tauri 注入 `zoom-hotkey.js`（`crates/tauri/src/manager/webview.rs:567-586`，`cfg(all(desktop, not(target_os = "windows")))`）——已尊重 flag，false 时不注入
-2. ArkWeb 原生 Ctrl+=/-/0——不受 flag 控制，flag=false 时仍生效（2026-12-15 更正：该路已固定关闭，见顶部注）
+2. ArkWeb 原生 Ctrl+=/-/0——不受 flag 控制，flag=false 时仍生效（2026-12-15 更正：该路已在 API 22+ 固定关闭，见顶部注）
 
 契约差距 = 第 2 路无法禁用。本计划转发 flag + onKeyPreIme 拦截原生热键。
 
@@ -56,9 +56,9 @@ OHOS 桌面端缩放有两路：
 ### Phase 3: JS/原生双重缩放协调（最终采用方案 C）
 - **目标**：flag=true 时避免 `zoom-hotkey.js` 与 ArkWeb 原生同时缩放
 - **文件列表**：
-  - `openharmony-ability/plugins/webview/src/main/ets/WebviewPlugin.ets`（Web 构建处 `.zoomControlAccess(false)` 固定关闭引擎键盘组合缩放；`.zoomAccess(true)` 保留手势与程序化缩放）
+  - `openharmony-ability/plugins/webview/src/main/ets/WebviewPlugin.ets`（Web 构建处 API 22+ 分支 `.zoomControlAccess(false)` 固定关闭引擎键盘组合缩放；`.zoomAccess(true)` 保留手势与程序化缩放）
   - `tauri/crates/tauri/src/manager/webview.rs`（保持 `zoom-hotkey.js` 注入，不改）
-- **决策（2026-12-15 真机定案）**：采用方案 C——引擎键盘组合缩放固定关闭，`zoom-hotkey.js` 是唯一缩放执行者。
+- **决策（2026-12-15 真机定案）**：采用方案 C——引擎键盘组合缩放在 API 22+ 固定关闭（更低兼容 SDK 无法关闭），`zoom-hotkey.js` 是唯一缩放执行者。
   - 方案 A（OHOS desktop 不注入 JS、完全依赖 ArkWeb 原生）**否决**：实测无 JS 时引擎连按 5 次不缩放（延迟步进不落地），功能全失效。
   - 方案 B（保留 JS、让引擎 no-op）**否决**：引擎路径无法在应用侧按 flag 关闭，且引擎延迟相对步进会叠加到 polyfill 的绝对目标（M27-08 偶发 144%/回弹）。
 - **依赖**：Phase 1 + Phase 2
