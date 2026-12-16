@@ -1922,11 +1922,14 @@ pub fn test_web_page_snapshot<R: Runtime>(
         // PNG that the frontend draws onto the canvas via Image + drawImage.
         match handle.capture_webview().await {
           Ok(resp) => {
+            use base64::Engine as _;
+            let png_base64 =
+              base64::engine::general_purpose::STANDARD.encode(resp.png.as_ref());
             log::info!(
               "capture_webview success: {}x{} ({} base64 chars)",
               resp.width,
               resp.height,
-              resp.png_base64.len()
+              png_base64.len()
             );
             let _ = app_clone.emit(
               "web-page-snapshot-result",
@@ -1934,7 +1937,7 @@ pub fn test_web_page_snapshot<R: Runtime>(
                 "success": true,
                 "width": resp.width,
                 "height": resp.height,
-                "png_base64": resp.png_base64,
+                "png_base64": png_base64,
               }),
             );
           }

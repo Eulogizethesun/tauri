@@ -6,26 +6,24 @@ use napi_ohos::Env;
 
 fn create_run_command_tsfn(env: &Env) -> napi_ohos::Result<()> {
   let callback: Function<'_, (), ()> =
-    env.create_function_from_closure("run_command_callback", move |_ctx| {
-      let env_rc = crate::ohos::openharmony_ability::get_main_thread_env();
-      if let Some(env_ref) = env_rc.borrow().as_ref() {
-        let manager_guard = PLUGIN_MANAGER.lock().map_err(|e| {
-          napi_ohos::Error::from_reason(format!("PLUGIN_MANAGER lock poisoned: {e}"))
-        })?;
-        if let Some(manager_ref) = manager_guard.as_ref() {
-          let manager_obj = manager_ref.get_value(env_ref)?;
-          let run_command_fn = manager_obj.get_named_property::<Function<
-            '_,
-            FnArgs<(i32, String, String, String)>,
-            (),
-          >>("runCommand")?;
+    env.create_function_from_closure("run_command_callback", move |ctx| {
+      let env = &*ctx.env;
+      let manager_guard = PLUGIN_MANAGER.lock().map_err(|e| {
+        napi_ohos::Error::from_reason(format!("PLUGIN_MANAGER lock poisoned: {e}"))
+      })?;
+      if let Some(manager_ref) = manager_guard.as_ref() {
+        let manager_obj = manager_ref.get_value(env)?;
+        let run_command_fn = manager_obj.get_named_property::<Function<
+          '_,
+          FnArgs<(i32, String, String, String)>,
+          (),
+        >>("runCommand")?;
 
-          let mut queue = RUN_COMMAND_QUEUE.lock().map_err(|e| {
-            napi_ohos::Error::from_reason(format!("RUN_COMMAND_QUEUE lock poisoned: {e}"))
-          })?;
-          while let Some(args) = queue.pop_front() {
-            run_command_fn.call((args.id, args.plugin_name, args.command, args.payload).into())?;
-          }
+        let mut queue = RUN_COMMAND_QUEUE.lock().map_err(|e| {
+          napi_ohos::Error::from_reason(format!("RUN_COMMAND_QUEUE lock poisoned: {e}"))
+        })?;
+        while let Some(args) = queue.pop_front() {
+          run_command_fn.call((args.id, args.plugin_name, args.command, args.payload).into())?;
         }
       }
       Ok(())
@@ -58,6 +56,10 @@ pub fn tauri_init_plugins(env: &Env, manager: ObjectRef) -> napi_ohos::Result<St
     .lock()
     .unwrap_or_else(|e| e.into_inner())
     .replace(manager);
+
+  crate::ohos::set_main_thread_env(env);
+  #[cfg(feature = "wry")]
+  tauri_runtime_wry::set_ohos_env(env);
 
   create_run_command_tsfn(env)?;
 

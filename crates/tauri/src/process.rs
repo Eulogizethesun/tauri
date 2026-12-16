@@ -121,13 +121,10 @@ pub fn restart(env: &Env) -> ! {
       let app = app_guard
         .as_ref()
         .ok_or_else(|| "OpenHarmonyApp not initialized".to_string())?;
-      let env_cell = crate::ohos::openharmony_ability::get_main_thread_env();
-      let env_ref = env_cell.borrow();
-      let env = env_ref
-        .as_ref()
+      let env = crate::ohos::main_thread_env()
         .ok_or_else(|| "main thread N-API Env not available".to_string())?;
       app
-        .restart_application(env)
+        .restart_application(&env)
         .map_err(|e| format!("restartApp bridge call failed: {e}"))
     })()
     .err();

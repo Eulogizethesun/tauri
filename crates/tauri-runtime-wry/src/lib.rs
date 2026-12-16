@@ -138,6 +138,15 @@ pub use tauri_runtime::OHOSWindowKind;
 /// need on OHOS. Must be called once during app setup (`crate::ohos::init`)
 /// — window and webview operations go through tao's per-window
 /// `WindowClient`/bridge runtime, not through a global client here.
+/// Publishes the N-API main-thread `Env` captured by the runtime's NAPI init
+/// entry to wry and tao for their synchronous bridge calls. Must be called
+/// before any webview build or exit-chain terminate can run.
+#[cfg(target_env = "ohos")]
+pub fn set_ohos_env(env: &openharmony_ability::napi_ohos::Env) {
+  wry::set_ohos_env(env);
+  tao::platform::ohos::set_ohos_main_thread_env(env);
+}
+
 #[cfg(target_env = "ohos")]
 pub fn set_ohos_app(app: &openharmony_ability::OpenHarmonyApp) {
   // Register the Rust-side WebView bridge plugin. `WebviewClient::create`
@@ -173,6 +182,13 @@ pub fn set_ohos_app(app: &openharmony_ability::OpenHarmonyApp) {
   // EntryAbility construction, so a late registration would never take effect.
   if let Err(e) = app.register_plugin(openharmony_ability_plugin_url::UrlBridgePlugin) {
     log::error!("[WRY] failed to register UrlBridgePlugin: {}", e);
+  }
+  // Register the Rust-side Files bridge plugin (id="ohos.files"). tauri_plugin_opener's
+  // reveal_item_in_dir routes through FilesBridgePlugin via FilesExt (openharmony-ability
+  // #150 moved reveal-in-dir from UrlBridgePlugin to FilesBridgePlugin). The ArkTS
+  // counterpart (FilesPlugin) is already in the host Ability's bridgePlugins list.
+  if let Err(e) = app.register_plugin(openharmony_ability_plugin_files::FilesBridgePlugin) {
+    log::error!("[WRY] failed to register FilesBridgePlugin: {}", e);
   }
   // NOTE: the Rust-side app-control bridge plugin (id="ohos.app-control") is
   // registered by tauri core (crates/tauri/src/ohos.rs::init), which covers

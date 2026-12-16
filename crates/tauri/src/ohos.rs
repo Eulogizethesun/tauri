@@ -25,9 +25,36 @@ pub use tauri_macros::ohos_entry_point as entry_point;
 /// Converged from a blanket `pub use openharmony_ability;` to an explicit list
 /// so the coupling surface is visible and auditable.
 pub mod openharmony_ability {
-  pub use ::openharmony_ability::get_main_thread_env;
   pub use ::openharmony_ability::version;
   pub use ::openharmony_ability::OpenHarmonyApp;
+}
+
+/// N-API main-thread `Env` captured from `tauri_init_plugins`. The
+/// `openharmony-ability` env helper was removed in #150; tauri records the
+/// `Env` its NAPI entry receives so synchronous bridge paths (`process::restart`,
+/// the run-command callback) can reconstruct it via [`main_thread_env`].
+static MAIN_THREAD_ENV: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+  std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Records the N-API main-thread `Env` for later synchronous bridge calls.
+pub fn set_main_thread_env(env: &::openharmony_ability::napi_ohos::Env) {
+  MAIN_THREAD_ENV.store(
+    env.raw() as *mut std::ffi::c_void,
+    std::sync::atomic::Ordering::Release,
+  );
+}
+
+/// Returns the recorded N-API main-thread `Env`, if `tauri_init_plugins` has
+/// run on the main thread.
+pub fn main_thread_env() -> Option<::openharmony_ability::napi_ohos::Env> {
+  let raw = MAIN_THREAD_ENV.load(std::sync::atomic::Ordering::Acquire);
+  if raw.is_null() {
+    None
+  } else {
+    Some(::openharmony_ability::napi_ohos::Env::from_raw(
+      raw as *mut _,
+    ))
+  }
 }
 
 pub static APP: Mutex<Option<openharmony_ability::OpenHarmonyApp>> = Mutex::new(None);
@@ -100,7 +127,7 @@ pub fn init() -> openharmony_ability::OpenHarmonyApp {
   // terminate/restart fails with "Bridge plugin 'ohos.app-control' is not
   // installed for '<module>'" (found during issue #100 device verification).
   if let Err(e) =
-    ohos_app.register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin)
+    ohos_app.register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin::new())
   {
     log::error!("[tauri] failed to register AppControlBridgePlugin: {e}");
   }

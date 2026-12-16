@@ -62,6 +62,7 @@ hilog = "*"
 openharmony-ability = { path = "../../../../openharmony-ability/crates/ability", features = ["api-15"] }
 # OHOS print-job terminal-state events (print-state crossbeam channel → emit "ohos-print-state")
 openharmony-ability-plugin-webview = { path = "../../../../openharmony-ability/crates/plugin-webview" }
+base64 = "0.22"
 # set_ime_position_test facade call (D3.8 direct-await version)
 openharmony-ability-plugin-window = { path = "../../../../openharmony-ability/crates/plugin-window" }
 # Coverage-build fault injection (openharmony-ability #145 split it out of the

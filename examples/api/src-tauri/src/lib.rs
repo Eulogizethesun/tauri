@@ -388,16 +388,36 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
         log::info!("[setup] after menu_plugin::init");
       }
 
-      // OHOS: forward print-job terminal states (succeed/fail/cancel/block) from the
-      // openharmony-ability crossbeam channel to the frontend as "ohos-print-state"
-      // events. The channel is fed by the bridge "print-state" main-thread event
-      // (WebviewPlugin.ets PrintTask handlers). recv runs on this worker thread only —
-      // never on the NAPI main thread (deadlock precedent).
+      // OHOS: forward print-job terminal states (succeed/fail/cancel/block) to the
+      // frontend as "ohos-print-state" events. openharmony-ability #150 moved the
+      // print-state channel into a session-scoped WebviewClient handler, so install
+      // a handler that forwards to a local channel; recv runs on a worker thread only
+      // — never on the NAPI main thread (deadlock precedent).
       #[cfg(target_env = "ohos")]
       {
         let app_handle = app.handle().clone();
+        let (sender, receiver) =
+          std::sync::mpsc::channel::<openharmony_ability_plugin_webview::WebviewPrintStateEvent>();
+        let ohos_app = tauri::ohos::APP
+          .lock()
+          .ok()
+          .and_then(|guard| guard.as_ref().cloned());
+        match ohos_app.map(|ohos_app| {
+          openharmony_ability_plugin_webview::WebviewClient::new(&ohos_app)
+        }) {
+          Some(Ok(client)) => {
+            if let Err(e) =
+              client.set_print_state_handler(move |event| {
+                let _ = sender.send(event);
+              })
+            {
+              log::warn!("[api] failed to register print-state handler: {e}");
+            }
+          }
+          Some(Err(e)) => log::warn!("[api] WebviewClient unavailable for print-state: {e}"),
+          None => log::warn!("[api] OHOS app unavailable for print-state handler"),
+        }
         std::thread::spawn(move || {
-          let receiver = openharmony_ability_plugin_webview::print_state_receiver();
           while let Ok(event) = receiver.recv() {
             let payload = serde_json::json!({
               "id": event.id,
