@@ -278,7 +278,7 @@ export const sowS2: SowItem[] = [
     ],
     manual: ['§36.11|Set Zoom — 子 Webview 缩放', '§36.12|Set Zoom 绝对语义复验 — 1.5 放大→1.0 复位'],
     plan: { kind: 'manual', batch: 'C4' },
-    note: 'C4 已挂接（2026-11-10）：core.ts webview 节 manual 占位 + TR webview setZoom 按钮（动态建子窗 sow-wv-zoom-*，1.0↔1.5 toggle）+ MTD §36.11 新行；特化行=子 Webview 作用对象（S1-018 泛化行分立，两行各自独立判读）；判据同 §36.10 披露口径（ArkWeb 相对语义，setZoom(1) 不复原不判失败，Close All 重开=新 100% 基线）；cov 4 臂保留。第 5 轮按钮改两击式（建窗+setZoom(1.5)/close）+判据①放大生效 PASS；第 7 轮全流程零问题 → MTD 行 ✅ 归一（判据②相对语义维持披露）。fix 批⑤（2026-11-10）：wry 侧 target/current 换算落地 → setZoom(1.0) 复位 100% 成为修复后契约（旧「不复原」披露失效，§36.11 已归一行不动）；复验=新 §36.12 联合行（S1-018+S2-032）+ TR 三击按钮 + 本条新增 std 锚点；热键/捏合基线漂移披露见 S1-018',
+    note: 'C4 已挂接（2026-11-10）：core.ts webview 节 manual 占位 + TR webview setZoom 按钮（动态建子窗 sow-wv-zoom-*，1.0↔1.5 toggle）+ MTD §36.11 新行；特化行=子 Webview 作用对象（S1-018 泛化行分立，两行各自独立判读）；判据同 §36.10 披露口径（ArkWeb 相对语义，setZoom(1) 不复原不判失败，Close All 重开=新 100% 基线）；cov 4 臂保留。第 5 轮按钮改两击式（建窗+setZoom(1.5)/close）+判据①放大生效 PASS；第 7 轮全流程零问题 → MTD 行 ✅ 归一（判据②相对语义维持披露）。fix 批⑤（2026-11-10）：wry 侧 target/current 换算落地 → setZoom(1.0) 复位 100% 成为修复后契约（旧「不复原」披露失效，§36.11 已归一行不动）；复验=新 §36.12 联合行（S1-018+S2-032）+ TR 三击按钮 + 本条新增 std 锚点；捏合基线漂移披露见 S1-018（引擎键盘组合缩放已固定关闭）',
   },
   {
     id: 'S2-033',
@@ -561,6 +561,6 @@ export const sowS2: SowItem[] = [
     group: '配置开关',
     name: '开启页面缩放',
     manual: ['§二十七|with_zoom_hotkeys(true) — 正常缩放'],
-    note: 'Ctrl+0 在 OHOS 平台不适用（ArkWeb 原生无绑定），已修订披露',
+    note: 'Ctrl+0 在 OHOS 可用：flag=true 时由 tauri polyfill 重置到 1.0，flag=false 时被拦截（引擎键盘组合缩放已固定关闭）——2026-12-15 修订',
   },
 ];

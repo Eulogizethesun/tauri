@@ -38,7 +38,7 @@
 - **THEN** 拦截器 SHALL 视为 `true`（即不拦截，保持 ArkWeb 原生行为；2026-08-28 修订，原为视为 `false` 拦截）
 
 ### Requirement: onKeyPreIme SHALL block clipboard combos when clipboard=false
-ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPreIme` 处理器 SHALL 在 `data.clipboard !== true` 且按下组合键属于 `CLIPBOARD_ACCELERATORS`（`ctrl+c`/`ctrl+x`/`ctrl+v`/`ctrl+a`/`ctrl+z`/`ctrl+y`）时返回 `true` 消费事件，阻止其下发到 ArkWeb，从而禁用剪贴板操作。当 `data.clipboard === true` 时 SHALL 不拦截，让 ArkWeb 原生处理。
+ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPreIme` 处理器 SHALL 在 `data.clipboard !== true` 且按下组合键属于剪贴板键集合（`native_ability/.../helper/webview_key_policy.ets` 的模块级常量 `CLIPBOARD_KEYS`，键集合同「Clipboard interception SHALL coordinate with AcceleratorMatcher」Requirement；`ctrl+c`/`ctrl+x`/`ctrl+v`/`ctrl+a`/`ctrl+z`/`ctrl+y`）时返回 `true` 消费事件，阻止其下发到 ArkWeb，从而禁用剪贴板操作。当 `data.clipboard === true` 时 SHALL 不拦截，让 ArkWeb 原生处理。
 
 #### Scenario: clipboard=false blocks Ctrl+C
 - **WHEN** `data.clipboard === false` 且用户按下 Ctrl+C
@@ -62,11 +62,11 @@ ArkUI 容器（`MainPage.ets` 主窗口、`FloatPage.ets` 浮窗）的 `onKeyPre
 - **AND** ArkWeb SHALL 原生处理剪贴板组合键
 
 #### Scenario: non-clipboard combos unaffected
-- **WHEN** `data.clipboard === false` 且用户按下任意非 CLIPBOARD_ACCELERATORS 组合键（如 Ctrl+F、Ctrl+S）
+- **WHEN** `data.clipboard === false` 且用户按下任意非剪贴板键集合的组合键（如 Ctrl+F、Ctrl+S）
 - **THEN** `onKeyPreIme` SHALL 不因本规则拦截（其他加速器匹配逻辑照常）
 
 ### Requirement: Clipboard interception SHALL coordinate with AcceleratorMatcher
-`accelerator_matcher.ets` 的 `CLIPBOARD_ACCELERATORS` 常量 SHALL 作为拦截判定的唯一来源，避免重复维护组合键列表。`AcceleratorMatcher.matches` 既有的「剪贴板组合键跳过加速器匹配」逻辑（返回 `false` 不拦截）SHALL 保持不变——该逻辑用于「菜单加速器不抢占剪贴板键」，与本 spec 的「clipboard flag 拦截」正交：前者总是放行到 webview，后者仅在 flag=false 时拦截。二者组合行为：
+拦截判定的组合键集合以 `accelerator_matcher.ets` 的 `CLIPBOARD_ACCELERATORS` 与 `native_ability/.../helper/webview_key_policy.ets` 的 `CLIPBOARD_KEYS` 两份镜像常量表达，二者 SHALL 保持同一键集合（`c/x/v/a/z/y`，新增键须同步两处）。分处两层是依赖方向所致：`native_ability` 不得依赖可选的 menu 插件，pre-IME 页面策略不能 import `accelerator_matcher`；`webview_key_policy.ets` 的类注释声明其匹配逻辑镜像 `accelerator_matcher`，两份常量集合的同步责任由本 Requirement 规定（本 spec 为真源）。`AcceleratorMatcher.matches` 既有的「剪贴板组合键跳过加速器匹配」逻辑（返回 `false` 不拦截）SHALL 保持不变——该逻辑用于「菜单加速器不抢占剪贴板键」，与本 spec 的「clipboard flag 拦截」正交：前者总是放行到 webview，后者仅在 flag=false 时拦截。二者组合行为：
 - `clipboard=true`：AcceleratorMatcher 跳过剪贴板键 → onKeyPreIme 不拦截 → ArkWeb 原生处理
 - `clipboard=false`：AcceleratorMatcher 跳过剪贴板键 → onKeyPreIme 拦截器消费 → ArkWeb 收不到
 

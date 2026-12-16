@@ -169,8 +169,8 @@ export const SOW_EXPECTED_COUNTS: Record<string, number> = {
  *  重报判据）。①center/②title getter/⑤zoom 绝对语义/④scale 事件为行为修复，
  *  不新增条目（各自 std/manual 行已存在，判据随修复收敛）。⑤ 额外挂复验载体：
  *  MTD 新 §36.12 行（S1-018/S2-032 manual 各 +1 引用）+ 两条目 std 各 +1 锚点
- *  （三击 TR 按钮，绝对语义判定；基线漂移披露=ArkWeb 原生热键/捏合缩放不经
- *  wry，无 getter 读真值不可行）——MTD 行 250→251，档位计数不变。
+ *  （三击 TR 按钮，绝对语义判定；基线漂移披露=ArkWeb 原生捏合缩放不经
+ *  wry（引擎键盘组合缩放已固定关闭），无 getter 读真值不可行）——MTD 行 250→251，档位计数不变。
  *  C5/P0-3 后 501/3 → fix 批后 502/2。
  *
  *  审计账 → 冻结基线 差额归因（类别级，逐条见各分片 note）：

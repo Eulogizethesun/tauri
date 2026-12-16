@@ -6,7 +6,7 @@
 **取代**：`webview-desktop-features` spec 中「R82 Clipboard attribute is always-on」旧决策
 
 ## 背景
-ArkWeb 默认允许页面剪贴板访问。wry 的 `clipboard` 字段在 `wry/src/ohos/mod.rs:61-84` 解构时落入 `..` catch-all 被丢弃，开发者设 false 无法禁用。`accelerator_matcher.ets` 已有 `CLIPBOARD_ACCELERATORS` 集合用于「菜单加速器跳过剪贴板键」，本计划复用该集合作为拦截源。
+ArkWeb 默认允许页面剪贴板访问。wry 的 `clipboard` 字段在 `wry/src/ohos/mod.rs:61-84` 解构时落入 `..` catch-all 被丢弃，开发者设 false 无法禁用。`accelerator_matcher.ets` 已有 `CLIPBOARD_ACCELERATORS` 集合用于「菜单加速器跳过剪贴板键」；本计划在 `native_ability` 新增 `WebviewKeyPolicy`（`helper/webview_key_policy.ets`），其 `CLIPBOARD_KEYS` 与该集合互为镜像（native_ability 不得依赖可选的 menu 插件；集合同步责任见 spec 协调 Requirement）。
 
 ## Phase 列表
 
