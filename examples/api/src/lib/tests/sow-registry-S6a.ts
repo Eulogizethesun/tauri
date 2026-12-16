@@ -57,7 +57,7 @@ export const sowS6a: SowItem[] = [
     group: '剪贴板',
     name: '剪贴板HTML往返',
     std: ['@tauri-apps/plugin-clipboard-manager.writeHtml+readText round-trip'],
-    note: 'ohos-gap『@tauri-apps/plugin-clipboard-manager.writeHtml+readText round-trip』（writeHtml(html, altText) 后 readText 断言返回 altText——OHOS 无 readHtml，以 altText 为读回判据）',
+    note: 'ohos-gap『@tauri-apps/plugin-clipboard-manager.writeHtml+readText round-trip』（writeHtml(html, altText) 后 readText：OHOS 无 readHtml；空读先用 writeText 探针判别——探针亦空读=READ_PASTEBOARD 未授权→skip（披露），探针可读而 writeHtml 读空=写入未落地→fail；非空读回值必须包含本次唯一 marker，不要求整体等于 altText：再序列化表示也含 marker；精确文本往返由 plugins.ts 的 writeText+readText 覆盖）',
   },
   {
     id: 'S6-007',
