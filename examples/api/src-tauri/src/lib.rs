@@ -744,7 +744,10 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
       // Setup window event tracking
       let app_handle = app.handle().clone();
       webview.on_window_event(move |event| {
-        log::info!("on_window_event");
+        // Include the event kind: the close-chain probe (probe-close-1215.py)
+        // greps for `on_window_event: CloseRequested` / `: Destroyed` to prove
+        // the listener received each event, not just that the hook fired.
+        log::info!("on_window_event: {:?}", event);
         let tracker = app_handle.state::<EventTracker>();
         tracker.window_events.lock().unwrap().push(format!("{:?}", event));
       });

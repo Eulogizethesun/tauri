@@ -5907,12 +5907,20 @@ fn on_close_requested_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wi
   };
 
   let (tx, rx) = channel();
-  let listeners = window_event_listeners.lock().unwrap();
-  let handlers = listeners.values();
-  for handler in handlers {
-    handler(&WindowEvent::CloseRequested {
-      signal_tx: tx.clone(),
-    });
+  {
+    // Scope the listener-table guard to this iteration. The unvetoed path
+    // below re-enters the same table (the main-window gate delivers
+    // Destroyed to it), and std's Mutex is not reentrant: with the guard
+    // alive across the dispatch, the gate's listener pass self-locked the UI
+    // thread on device (3QC0124C11000038: main thread stuck in the teardown
+    // dispatch task, AAFWK THREAD_BLOCK_3S, the process never exited).
+    let listeners = window_event_listeners.lock().unwrap();
+    let handlers = listeners.values();
+    for handler in handlers {
+      handler(&WindowEvent::CloseRequested {
+        signal_tx: tx.clone(),
+      });
+    }
   }
   (ctx.callback)(RunEvent::WindowEvent {
     label,
@@ -5955,6 +5963,42 @@ fn ohos_dispatch_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: W
   } else {
     ohos_initiate_destroy_ohos(ctx, window_id);
   }
+}
+
+/// OHOS destruction notification shared by the two close-chain call sites (the
+/// main-window gate and the sub-window destruction executor). Both must keep
+/// the same order: the `RunEvent` callback first (tauri's event handling
+/// deregisters the window and its webviews from the manager there), then the
+/// window's own `on_window_event` listeners. The manager's per-window listener
+/// emit of `tauri://destroyed` is a no-op at that point -- no webview survives
+/// to receive it -- so this pass is what delivers Destroyed to Rust
+/// `Window::on_window_event` handlers. Re-entering the listener table is safe
+/// because `on_close_requested_ohos` scopes its own guard to the
+/// CloseRequested dispatch instead of holding it across the whole close chain.
+///
+/// Kept out of `#[cfg(target_env = "ohos")]` so host builds type-check it; the
+/// call sites are OHOS-only.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_dispatch_destroyed<T: UserEvent>(
+  callback: &mut (dyn FnMut(RunEvent<T>) + 'static),
+  label: String,
+  window_event_listeners: WindowEventListeners,
+) {
+  let event = WindowEvent::Destroyed;
+  callback(RunEvent::WindowEvent {
+    label,
+    event: event.clone(),
+  });
+  let listeners = window_event_listeners.lock().unwrap();
+  let handler_count = listeners.len();
+  let handlers = listeners.values();
+  for handler in handlers {
+    handler(&event);
+  }
+  log::info!(
+    "[wry] WindowEvent::Destroyed dispatched to {} window event listener(s)",
+    handler_count
+  );
 }
 
 /// OHOS main-window (UIAbility root) close gate (design D1). The root window
@@ -6004,13 +6048,11 @@ fn ohos_main_window_close_gate<T: UserEvent>(
       // Teardown first, then the exit request: Destroyed is truthful at this
       // moment (the terminate is in flight and takes the window with it).
       // Idempotent: a second gate run for the same window removes nothing.
-      let removed = windows.0.borrow_mut().remove(&window_id).is_some();
+      let removed = windows.0.borrow_mut().remove(&window_id);
       ohos_registry_remove(&ohos_main_window_registry, &window_id);
-      if removed {
-        callback(RunEvent::WindowEvent {
-          label,
-          event: WindowEvent::Destroyed,
-        });
+      if let Some(window_wrapper) = removed {
+        // Same order as the destruction executor; see ohos_dispatch_destroyed.
+        ohos_dispatch_destroyed(callback, label, window_wrapper.window_event_listeners);
       }
       exit_state.0.store(true, Ordering::SeqCst);
       *control_flow = ControlFlow::Exit;
@@ -6133,13 +6175,23 @@ fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Windo
   // label.
   ohos_registry_remove(&ohos_main_window_registry, &window_id);
 
+  // Mirror the generic dispatch pairing (Event::WindowEvent): RunEvent
+  // callback first, then the window's event listeners. OHOS reaches this
+  // executor instead of the generic path because map_from_tao suppresses the
+  // raw tao Destroyed. The dispatched RunEvent callback runs tauri's event
+  // handling synchronously, which deregisters this window and its webviews
+  // from the manager, so the manager's per-window listener emit of
+  // `tauri://destroyed` is already a no-op here; the listener pass inside
+  // ohos_dispatch_destroyed is what delivers Destroyed to Rust
+  // `Window::on_window_event` handlers. It runs only after the OS side has
+  // confirmed the destruction (Float sub-window: after destroyWindow
+  // resolves; spawned UIAbility: on onWindowStageDestroy), so no listener
+  // observes a window that is still live.
+  let window_event_listeners = window_wrapper.window_event_listeners;
   let label = window_wrapper.label;
 
   // Fire WindowEvent::Destroyed -- only now is the OS window confirmed gone.
-  callback(RunEvent::WindowEvent {
-    label,
-    event: WindowEvent::Destroyed,
-  });
+  ohos_dispatch_destroyed(callback, label, window_event_listeners);
 
   // All-closed exit check (design D6 sub-window semantics). Unlike the old
   // code, `exit_state` is only marked when the exit request passes: a vetoed
