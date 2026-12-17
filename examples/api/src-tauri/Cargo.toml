@@ -59,7 +59,11 @@ tauri-plugin-deep-link = { path = "../../../../plugins-workspace/plugins/deep-li
 napi-ohos = { version = "1.1" }
 napi-derive-ohos = { version = "1.1" }
 hilog = "*"
-openharmony-ability = { path = "../../../../openharmony-ability/crates/ability", features = ["api-15"] }
+# api-22 is the cumulative NDK ladder (api-22 → api-20 → api-19 → api-15 → api-14):
+# all api-15-gated window/geometry/cursor branches stay enabled, and
+# `OH_WindowManager_LockCursor/UnlockCursor` (tao `set_cursor_grab`) is compiled
+# into the ability crate — without it cursor grab returns NotSupported.
+openharmony-ability = { path = "../../../../openharmony-ability/crates/ability", features = ["api-22"] }
 # OHOS print-job terminal-state events (print-state crossbeam channel → emit "ohos-print-state")
 openharmony-ability-plugin-webview = { path = "../../../../openharmony-ability/crates/plugin-webview" }
 base64 = "0.22"
