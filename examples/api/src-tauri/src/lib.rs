@@ -74,6 +74,50 @@ pub fn run() {
 pub(crate) static EXIT_CONFIRM_MODE: std::sync::atomic::AtomicBool =
   std::sync::atomic::AtomicBool::new(false);
 
+/// App-level print-state forwarder state: the sender lives for the process
+/// and its receiver thread is started once in `setup`.
+#[cfg(target_env = "ohos")]
+struct OhosPrintStateSender(
+  std::sync::Mutex<
+    std::sync::mpsc::Sender<openharmony_ability_plugin_webview::WebviewPrintStateEvent>,
+  >,
+);
+
+/// Binds the current WebView bridge session to the app-level print-state
+/// forwarder. The binding is session-scoped: the plugin clears the callback
+/// when that Ability is destroyed, so this is called again on `Resumed` to
+/// bind a replacement session (replacing the handler on the current session
+/// keeps repeated Resume calls idempotent).
+#[cfg(target_env = "ohos")]
+fn bind_ohos_print_state_handler(
+  sender: &std::sync::mpsc::Sender<openharmony_ability_plugin_webview::WebviewPrintStateEvent>,
+) {
+  let ohos_app = match tauri::ohos::APP
+    .lock()
+    .ok()
+    .and_then(|guard| guard.as_ref().cloned())
+  {
+    Some(ohos_app) => ohos_app,
+    None => {
+      log::warn!("[api] print-state handler not bound: OHOS app unavailable");
+      return;
+    }
+  };
+  let client = match openharmony_ability_plugin_webview::WebviewClient::new(&ohos_app) {
+    Ok(client) => client,
+    Err(e) => {
+      log::warn!("[api] print-state handler not bound: WebView session unavailable: {e}");
+      return;
+    }
+  };
+  let sender = sender.clone();
+  if let Err(e) = client.set_print_state_handler(move |event| {
+    let _ = sender.send(event);
+  }) {
+    log::warn!("[api] failed to bind print-state handler: {e}");
+  }
+}
+
 fn init_sentry() -> sentry::ClientInitGuard {
   sentry::init((
     option_env!("SENTRY_DSN").unwrap_or(""),
@@ -389,41 +433,17 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
       }
 
       // OHOS: forward print-job terminal states (succeed/fail/cancel/block) to the
-      // frontend as "ohos-print-state" events. Install a persistent print-state
-      // handler on the registered WebView plugin so it survives an AbilityDestroyed
-      // session replacement (a session-scoped handler would be cleared with the old
-      // session); recv runs on a worker thread only — never on the NAPI main thread
-      // (deadlock precedent).
+      // frontend as "ohos-print-state" events. The channel and receiver thread are
+      // app-level and start once; the handler is bound to the current WebView
+      // session here and rebound on RunEvent::Resumed after an Ability rebuild
+      // (the plugin clears the old session's callback on AbilityDestroyed). recv
+      // runs on a worker thread only — never on the NAPI main thread (deadlock
+      // precedent).
       #[cfg(target_env = "ohos")]
       {
         let app_handle = app.handle().clone();
         let (sender, receiver) =
           std::sync::mpsc::channel::<openharmony_ability_plugin_webview::WebviewPrintStateEvent>();
-        let ohos_app = tauri::ohos::APP
-          .lock()
-          .ok()
-          .and_then(|guard| guard.as_ref().cloned());
-        match ohos_app
-          .ok_or_else(|| "OHOS app unavailable".to_string())
-          .and_then(|ohos_app| {
-            ohos_app
-              .registered_plugin::<openharmony_ability_plugin_webview::WebviewBridgePlugin>()
-              .map_err(|e| format!("WebView plugin unavailable: {e}"))
-              .and_then(|plugin| {
-                plugin.ok_or_else(|| "WebView plugin is not registered".to_string())
-              })
-          }) {
-          Ok(plugin) => {
-            if let Err(e) =
-              plugin.set_persistent_print_state_handler(move |event| {
-                let _ = sender.send(event);
-              })
-            {
-              log::warn!("[api] failed to register print-state handler: {e}");
-            }
-          }
-          Err(reason) => log::warn!("[api] print-state handler not registered: {reason}"),
-        }
         std::thread::spawn(move || {
           while let Ok(event) = receiver.recv() {
             let payload = serde_json::json!({
@@ -434,6 +454,8 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
             let _ = app_handle.emit("ohos-print-state", payload);
           }
         });
+        app.manage(OhosPrintStateSender(std::sync::Mutex::new(sender.clone())));
+        bind_ohos_print_state_handler(&sender);
       }
 
       // OHOS device-verification hook for issues #100/#101 (app.exit /
@@ -1185,6 +1207,17 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
       // (zero windows + live tray loop) cannot occur on OHOS anyway — the
       // main window's close is the app-level close, which the probe cancels
       // as a whole.
+      #[cfg(target_env = "ohos")]
+      RunEvent::Resumed => {
+        if let Some(state) = _app_handle.try_state::<OhosPrintStateSender>() {
+          let sender = state
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+          bind_ohos_print_state_handler(&sender);
+        }
+      }
       #[cfg(all(desktop, not(target_env = "ohos")))]
       RunEvent::ExitRequested { api, code, .. } if code.is_none() => {
         api.prevent_exit();

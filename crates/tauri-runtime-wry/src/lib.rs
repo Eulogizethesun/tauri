@@ -4754,8 +4754,9 @@ fn handle_user_message<T: UserEvent>(
             // the render layer and flip the webview away from container
             // layout (issue Eulogizethesun/tauri#241). On OHOS the unset
             // component is sent as the cross-repo sentinel instead
-            // (`ohos_unspecified_position`, skipped by the ArkTS render
-            // layer), leaving the live position untouched. Other platforms
+            // (`ohos_unspecified_position`, translated to `None` by wry's
+            // `PendingOp::SetBounds` and treated as untouched by the ability's
+            // `set_bounds`), leaving the live position untouched. Other platforms
             // keep the previous behavior: there `bounds()` returns real
             // geometry, so preserving it is correct.
             #[cfg(target_env = "ohos")]
@@ -4825,10 +4826,11 @@ fn handle_user_message<T: UserEvent>(
             // the webview to 200x200 and flip it away from container layout
             // (issue Eulogizethesun/tauri#241). On OHOS the unset component is
             // sent as the cross-repo sentinel instead
-            // (`ohos_unspecified_size`, skipped by the ArkTS render layer),
-            // leaving the live size untouched. Other platforms keep the
-            // previous behavior: there `bounds()` returns real geometry, so
-            // preserving it is correct.
+            // (`ohos_unspecified_size`, translated to `None` by wry's
+            // `PendingOp::SetBounds` and treated as untouched by the ability's
+            // `set_bounds`), leaving the live size untouched. Other platforms
+            // keep the previous behavior: there `bounds()` returns real
+            // geometry, so preserving it is correct.
             #[cfg(target_env = "ohos")]
             {
               let scale_factor = window.scale_factor();
@@ -6786,12 +6788,13 @@ fn ohos_set_position_explicitness(prev: BoundsExplicitness) -> BoundsExplicitnes
 /// `set_bounds` converts physical input to ArkUI vp by dividing it by the
 /// live display ratio (physical / vp, wry's `to_logical`), but passes logical
 /// input through unchanged -- so the
-/// exact value reaches the ArkTS render layer (`WebviewPlugin.ets`) whatever
-/// the vp is. The ArkTS side skips any component equal to the sentinel and
-/// applies only the components the call actually sets; the unspecified ones
-/// keep the webview's live geometry (for a natural-layout webview that is
-/// container-driven layout, not the cached default). This is the cross-repo
-/// wire contract with openharmony-ability (issue Eulogizethesun/tauri#241).
+/// exact value reaches wry's cache merge and `PendingOp::SetBounds` whatever
+/// the vp is. `PendingOp::SetBounds` translates any component equal to the
+/// sentinel to `None` before calling the ability's `set_bounds`, which treats
+/// `None` as untouched; the unspecified ones keep the webview's live geometry
+/// (for a natural-layout webview that is container-driven layout, not the
+/// cached default). This is the cross-repo wire contract with
+/// openharmony-ability (issue Eulogizethesun/tauri#241).
 #[cfg(target_env = "ohos")]
 const OHOS_BOUNDS_UNSET: f64 = i32::MIN as f64;
 
