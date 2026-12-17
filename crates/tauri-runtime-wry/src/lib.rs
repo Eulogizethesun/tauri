@@ -134,10 +134,6 @@ use tauri_runtime::ActivationPolicy;
 #[cfg(target_env = "ohos")]
 pub use tauri_runtime::OHOSWindowKind;
 
-/// Registers the Rust-side bridge plugins that tao/wry/tauri-plugin-opener
-/// need on OHOS. Must be called once during app setup (`crate::ohos::init`)
-/// — window and webview operations go through tao's per-window
-/// `WindowClient`/bridge runtime, not through a global client here.
 /// Publishes the N-API main-thread `Env` captured by the runtime's NAPI init
 /// entry to wry and tao for their synchronous bridge calls. Must be called
 /// before any webview build or exit-chain terminate can run.
@@ -147,6 +143,10 @@ pub fn set_ohos_env(env: &openharmony_ability::napi_ohos::Env) {
   tao::platform::ohos::set_ohos_main_thread_env(env);
 }
 
+/// Registers the Rust-side bridge plugins that tao/wry/tauri-plugin-opener
+/// need on OHOS. Must be called once during app setup (`crate::ohos::init`)
+/// — window and webview operations go through tao's per-window
+/// `WindowClient`/bridge runtime, not through a global client here.
 #[cfg(target_env = "ohos")]
 pub fn set_ohos_app(app: &openharmony_ability::OpenHarmonyApp) {
   // Register the Rust-side WebView bridge plugin. `WebviewClient::create`
@@ -195,12 +195,11 @@ pub fn set_ohos_app(app: &openharmony_ability::OpenHarmonyApp) {
   // tao's exit chain and process::restart. It used to be registered here as
   // well; after the 2026-09-28 upstream merge both sites ran and the second
   // registration failed with "already registered" on every startup.
-  // Set up the synchronous webview-cookie bridge (ohos.webview-cookie): main-
-  // thread cookies_for_url calls (setup closures, sync command handlers) fetch
-  // through ArkTS fetchCookieSync instead of silently returning empty. The
-  // ArkTS counterpart (WebviewCookiePlugin) must be in the host Ability's
-  // bridgePlugins list — apps using the allBridgePlugins array get it
-  // automatically; hand-written lists (e.g. the API example) need the entry.
+  // Hand the app handle to wry and register the synchronous webview bridge
+  // (ohos.webview-sync) used by main-thread url() refresh. The ArkTS
+  // counterpart (WebviewSyncPlugin) must be in the host Ability's
+  // bridgePlugins list (generated EntryAbility.ets includes it). Cookie reads
+  // use the native ArkWeb CookieManager directly.
   wry::set_ohos_app(app.clone());
 }
 
@@ -752,7 +751,7 @@ impl WindowEventWrapper {
         {
           WindowEvent::Destroyed
         }
-      },
+      }
       TaoWindowEvent::ScaleFactorChanged {
         scale_factor,
         new_inner_size,
@@ -5986,9 +5985,10 @@ fn ohos_dispatch_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: W
 /// the same order: the `RunEvent` callback first (tauri's event handling
 /// deregisters the window and its webviews from the manager there), then the
 /// window's own `on_window_event` listeners. The manager's per-window listener
-/// emit of `tauri://destroyed` is a no-op at that point -- no webview survives
-/// to receive it -- so this pass is what delivers Destroyed to Rust
-/// `Window::on_window_event` handlers. Re-entering the listener table is safe
+/// emit of `tauri://destroyed` reaches no webview at that point -- none
+/// survives -- though Rust-registered listeners may still run; this pass is
+/// what delivers Destroyed to Rust `Window::on_window_event` handlers.
+/// Re-entering the listener table is safe
 /// because `on_close_requested_ohos` scopes its own guard to the
 /// CloseRequested dispatch instead of holding it across the whole close chain.
 ///
@@ -6197,9 +6197,10 @@ fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Windo
   // raw tao Destroyed. The dispatched RunEvent callback runs tauri's event
   // handling synchronously, which deregisters this window and its webviews
   // from the manager, so the manager's per-window listener emit of
-  // `tauri://destroyed` is already a no-op here; the listener pass inside
-  // ohos_dispatch_destroyed is what delivers Destroyed to Rust
-  // `Window::on_window_event` handlers. It runs only after the OS side has
+  // `tauri://destroyed` reaches no webview here (Rust-registered listeners
+  // may still observe it); the listener pass inside ohos_dispatch_destroyed
+  // is what delivers Destroyed to Rust `Window::on_window_event` handlers.
+  // It runs only after the OS side has
   // confirmed the destruction (Float sub-window: after destroyWindow
   // resolves; spawned UIAbility: on onWindowStageDestroy), so no listener
   // observes a window that is still live.
@@ -6808,6 +6809,36 @@ fn ohos_unspecified_size() -> Size {
   Size::Logical(LogicalSize::new(OHOS_BOUNDS_UNSET, OHOS_BOUNDS_UNSET))
 }
 
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn is_ohos_close_window_url(url: &str) -> bool {
+  let rest = match url.split_once("://") {
+    Some((scheme, rest))
+      if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") =>
+    {
+      rest
+    }
+    Some(_) => return false,
+    // Scheme-less input has no authority delimiter to anchor on: accept only
+    // the bare host form used by legacy callers, not relative URLs with a
+    // path, query or fragment.
+    None => {
+      if url.contains(['/', '\\', '?', '#']) {
+        return false;
+      }
+      url
+    }
+  };
+  // WHATWG URL parsing also treats a backslash as an authority terminator for
+  // special schemes (http/https), so stop the authority at one.
+  let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or(rest);
+  let host_port = authority
+    .rsplit_once('@')
+    .map_or(authority, |(_, host)| host);
+  let host = host_port.split(':').next().unwrap_or(host_port);
+  let host = host.strip_suffix('.').unwrap_or(host);
+  host.eq_ignore_ascii_case("close-window.invalid")
+}
+
 fn create_webview<T: UserEvent>(
   kind: WebviewKind,
   window: &Window,
@@ -7008,6 +7039,40 @@ You may have it installed on another user account, but it is not available for t
     });
   }
 
+  #[cfg(target_env = "ohos")]
+  {
+    use tao::platform::ohos::WindowExtOpenHarmony;
+    // The ability shell no longer intercepts the close-window page
+    // convention itself (ability #150 moved webview plugins to generic
+    // events and keeps window lifecycle in the window plugin). Keep the
+    // Tauri-side convention here for sub-windows: navigating to
+    // `close-window.invalid` requests the regular vetoable close workflow
+    // instead of loading the URL. Only OS-level sub-windows / spawned
+    // UIAbility windows (window id > 0) take part; the id-0 role main
+    // window stays page-close-silent as before. Install this even when the
+    // caller supplied no navigation handler so direct runtime-wry callers
+    // get the same sub-window convention as full Tauri apps.
+    let navigation_handler = pending.navigation_handler;
+    let ohos_sub_window = window.window_id().is_some_and(|id| id > 0);
+    if ohos_sub_window || navigation_handler.is_some() {
+      let close_proxy = context.proxy.clone();
+      let close_window_id = window_id.clone();
+      webview_builder = webview_builder.with_navigation_handler(move |url| {
+        if ohos_sub_window && is_ohos_close_window_url(&url) {
+          let _ = close_proxy.send_event(Message::Window(
+            *close_window_id.lock().unwrap(),
+            WindowMessage::Close,
+          ));
+          return false;
+        }
+        navigation_handler.as_ref().map_or(true, |handler| {
+          url.parse().map(|url| handler(&url)).unwrap_or(true)
+        })
+      });
+    }
+  }
+
+  #[cfg(not(target_env = "ohos"))]
   if let Some(navigation_handler) = pending.navigation_handler {
     webview_builder = webview_builder.with_navigation_handler(move |url| {
       url
@@ -8212,6 +8277,45 @@ mod ohos_destroy_failure_guard_tests {
 /// reaches through `Context::ohos_remove_main_window`) against a standalone
 /// registry; the Err-arm wiring itself is review-verified and the residual gap
 /// is disclosed in the issue reply.
+#[cfg(test)]
+mod ohos_close_window_url_tests {
+  use super::is_ohos_close_window_url;
+
+  #[test]
+  fn matches_only_the_close_window_host() {
+    assert!(is_ohos_close_window_url("http://close-window.invalid/"));
+    assert!(is_ohos_close_window_url("https://close-window.invalid"));
+    assert!(is_ohos_close_window_url("close-window.invalid"));
+    assert!(is_ohos_close_window_url(
+      "http://close-window.invalid/path?q=1#frag"
+    ));
+    assert!(is_ohos_close_window_url("HTTP://CLOSE-WINDOW.INVALID/"));
+    assert!(is_ohos_close_window_url("http://close-window.invalid:80/"));
+    assert!(is_ohos_close_window_url("https://close-window.invalid.:443/x"));
+    assert!(is_ohos_close_window_url(
+      "https://user:pass@close-window.invalid/path"
+    ));
+  }
+
+  #[test]
+  fn rejects_other_hosts_and_lookalikes() {
+    assert!(!is_ohos_close_window_url(
+      "http://close-window.invalid.evil.com/"
+    ));
+    assert!(!is_ohos_close_window_url("http://evil.com/close-window.invalid"));
+    assert!(!is_ohos_close_window_url("https://example.com/"));
+    assert!(!is_ohos_close_window_url("ftp://close-window.invalid/"));
+    assert!(!is_ohos_close_window_url(
+      "http://close-window.invalid@evil.com/"
+    ));
+    assert!(!is_ohos_close_window_url(
+      "http://evil.com\\@close-window.invalid/"
+    ));
+    assert!(!is_ohos_close_window_url("close-window.invalid/path"));
+    assert!(!is_ohos_close_window_url(""));
+  }
+}
+
 #[cfg(all(test, target_env = "ohos"))]
 mod ohos_main_window_registry_tests {
   use super::*;

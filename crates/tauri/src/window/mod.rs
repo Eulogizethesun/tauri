@@ -2014,15 +2014,14 @@ impl<R: Runtime> Window<R> {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** a `window.close()` call made by the web page itself
-  ///   (JS, delivered through ArkWeb's Web `onWindowExit` event) routes
-  ///   through the same notify-only close chain this API uses: on
-  ///   sub-windows and spawned UIAbility windows (id > 0) it also emits
-  ///   `WindowEvent::CloseRequested` and honors `prevent_close`. On the
-  ///   bootstrap main window (id 0) the page-initiated close is a no-op --
-  ///   the destroy-window bridge refuses id 0, so no close chain is
-  ///   attached there. This API (and the JS `getCurrentWindow().close()`)
-  ///   emits `WindowEvent::CloseRequested` and honors `prevent_close`.
+  /// - **OpenHarmony:** a page navigation to the `close-window.invalid`
+  ///   convention URL is handled by the runtime for sub-windows and spawned
+  ///   UIAbility windows (id > 0): it routes through the same vetoable close
+  ///   chain as this API, emitting `WindowEvent::CloseRequested` and honoring
+  ///   `prevent_close`. On the bootstrap main window (id 0) the page-initiated
+  ///   close is not intercepted. This API (and the JS
+  ///   `getCurrentWindow().close()`) emits `WindowEvent::CloseRequested` and
+  ///   honors `prevent_close`.
   pub fn close(&self) -> crate::Result<()> {
     self.window.dispatcher.close().map_err(Into::into)
   }

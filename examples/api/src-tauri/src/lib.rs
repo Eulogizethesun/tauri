@@ -125,9 +125,9 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
   match tauri::ohos::APP.lock() {
     Ok(guard) => match guard.as_ref() {
       Some(ohos_app) => {
-        if let Err(e) = ohos_app.register_plugin(
-          openharmony_ability_plugin_fault_injection::FaultInjectionBridgePlugin,
-        ) {
+        if let Err(e) = ohos_app
+          .register_plugin(openharmony_ability_plugin_fault_injection::FaultInjectionBridgePlugin)
+        {
           log::error!("[api] failed to register FaultInjectionBridgePlugin: {e}");
         }
       }
@@ -389,10 +389,11 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
       }
 
       // OHOS: forward print-job terminal states (succeed/fail/cancel/block) to the
-      // frontend as "ohos-print-state" events. openharmony-ability #150 moved the
-      // print-state channel into a session-scoped WebviewClient handler, so install
-      // a handler that forwards to a local channel; recv runs on a worker thread only
-      // — never on the NAPI main thread (deadlock precedent).
+      // frontend as "ohos-print-state" events. Install a persistent print-state
+      // handler on the registered WebView plugin so it survives an AbilityDestroyed
+      // session replacement (a session-scoped handler would be cleared with the old
+      // session); recv runs on a worker thread only — never on the NAPI main thread
+      // (deadlock precedent).
       #[cfg(target_env = "ohos")]
       {
         let app_handle = app.handle().clone();
@@ -402,20 +403,26 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
           .lock()
           .ok()
           .and_then(|guard| guard.as_ref().cloned());
-        match ohos_app.map(|ohos_app| {
-          openharmony_ability_plugin_webview::WebviewClient::new(&ohos_app)
-        }) {
-          Some(Ok(client)) => {
+        match ohos_app
+          .ok_or_else(|| "OHOS app unavailable".to_string())
+          .and_then(|ohos_app| {
+            ohos_app
+              .registered_plugin::<openharmony_ability_plugin_webview::WebviewBridgePlugin>()
+              .map_err(|e| format!("WebView plugin unavailable: {e}"))
+              .and_then(|plugin| {
+                plugin.ok_or_else(|| "WebView plugin is not registered".to_string())
+              })
+          }) {
+          Ok(plugin) => {
             if let Err(e) =
-              client.set_print_state_handler(move |event| {
+              plugin.set_persistent_print_state_handler(move |event| {
                 let _ = sender.send(event);
               })
             {
               log::warn!("[api] failed to register print-state handler: {e}");
             }
           }
-          Some(Err(e)) => log::warn!("[api] WebviewClient unavailable for print-state: {e}"),
-          None => log::warn!("[api] OHOS app unavailable for print-state handler"),
+          Err(reason) => log::warn!("[api] print-state handler not registered: {reason}"),
         }
         std::thread::spawn(move || {
           while let Ok(event) = receiver.recv() {

@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub use openharmony_ability_derive;
 pub use tauri_runtime::OHOSWindowKind;
@@ -31,12 +31,19 @@ pub mod openharmony_ability {
 
 /// N-API main-thread `Env` captured from `tauri_init_plugins`. The
 /// `openharmony-ability` env helper was removed in #150; tauri records the
-/// `Env` its NAPI entry receives so synchronous bridge paths (`process::restart`,
-/// the run-command callback) can reconstruct it via [`main_thread_env`].
+/// `Env` its NAPI entry receives so synchronous bridge paths on the main
+/// thread (`process::restart`) can reconstruct it via [`main_thread_env`].
+/// The run-command TSFN callback receives its own `ctx.env` and never reads
+/// this slot.
+///
+/// Stored as the raw N-API pointer (non-owning): it is only valid on the
+/// main thread while that `Env` scope is alive. A null pointer means
+/// `tauri_init_plugins` has not run yet.
 static MAIN_THREAD_ENV: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
   std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 /// Records the N-API main-thread `Env` for later synchronous bridge calls.
+/// Must be called on the N-API main thread, from `tauri_init_plugins`.
 pub fn set_main_thread_env(env: &::openharmony_ability::napi_ohos::Env) {
   MAIN_THREAD_ENV.store(
     env.raw() as *mut std::ffi::c_void,
@@ -44,8 +51,11 @@ pub fn set_main_thread_env(env: &::openharmony_ability::napi_ohos::Env) {
   );
 }
 
-/// Returns the recorded N-API main-thread `Env`, if `tauri_init_plugins` has
-/// run on the main thread.
+/// Returns the recorded N-API main-thread `Env`, if `tauri_init_plugins`
+/// has run on the main thread.
+///
+/// The returned handle borrows the raw main-thread `Env`; it must only be
+/// used on the N-API main thread.
 pub fn main_thread_env() -> Option<::openharmony_ability::napi_ohos::Env> {
   let raw = MAIN_THREAD_ENV.load(std::sync::atomic::Ordering::Acquire);
   if raw.is_null() {
@@ -90,7 +100,27 @@ pub struct RunCommandArgs {
 pub type RunCommandTsfn =
   napi_ohos::threadsafe_function::ThreadsafeFunction<(), (), (), napi_ohos::Status, false>;
 
-pub static RUN_COMMAND_TSFN: OnceLock<RunCommandTsfn> = OnceLock::new();
+pub static RUN_COMMAND_TSFN: Mutex<Option<Arc<RunCommandTsfn>>> = Mutex::new(None);
+
+/// TSFNs replaced by a later `tauri_init_plugins` call. Kept alive for the
+/// process lifetime: dropping a TSFN references the N-API Env of the Ability
+/// runtime that created it, which may already be torn down.
+static RETIRED_RUN_COMMAND_TSFNS: Mutex<Vec<Arc<RunCommandTsfn>>> = Mutex::new(Vec::new());
+
+/// Installs a fresh run-command TSFN and retains any previous one for the
+/// process lifetime instead of dropping it.
+pub(crate) fn install_run_command_tsfn(tsfn: Arc<RunCommandTsfn>) {
+  let previous = RUN_COMMAND_TSFN
+    .lock()
+    .unwrap_or_else(|e| e.into_inner())
+    .replace(tsfn);
+  if let Some(previous) = previous {
+    RETIRED_RUN_COMMAND_TSFNS
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .push(previous);
+  }
+}
 
 pub static RUN_COMMAND_QUEUE: Mutex<VecDeque<RunCommandArgs>> = Mutex::new(VecDeque::new());
 
@@ -140,7 +170,13 @@ pub fn dispatch_run_command(args: RunCommandArgs) {
     .unwrap_or_else(|e| e.into_inner())
     .push_back(args);
 
-  if let Some(tsfn) = RUN_COMMAND_TSFN.get() {
+  // Release the slot lock before invoking the TSFN: the call hands work to the
+  // JS thread and must not hold a lock the callback path could re-enter.
+  let tsfn = RUN_COMMAND_TSFN
+    .lock()
+    .unwrap_or_else(|e| e.into_inner())
+    .clone();
+  if let Some(tsfn) = tsfn {
     tsfn.call(
       (),
       napi_ohos::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking,

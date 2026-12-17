@@ -807,10 +807,10 @@ pub fn create_window_no_throttle<R: tauri::Runtime>(
 }
 
 /// Shared close link HTML for test windows.
-/// Uses <a href="#close-window"> instead of <button> with onclick handler,
-/// because OHOS Web component initialization_script cannot attach JS event listeners.
-/// The #close-window URL is intercepted by DefaultWebview.ets onLoadIntercept handler,
-/// which destroys the window via WindowManager.destroyWindow().
+/// Uses an anchor to `http://close-window.invalid/` instead of a <button> with
+/// an onclick handler, because OHOS Web component initialization_script cannot
+/// attach JS event listeners. On OHOS, tauri-runtime-wry intercepts navigation
+/// to that host for sub-windows and requests the regular vetoable close flow.
 const CLOSE_LINK_HTML: &str = r##"<a href="http://close-window.invalid/" style="display:inline-block;margin-top:20px;padding:8px 20px;border:1px solid rgba(255,255,255,0.3);background:rgba(255,255,255,0.15);color:#fff;border-radius:8px;text-decoration:none;font-size:14px;cursor:pointer;">✕ Close</a>"##;
 
 /// Shared status display script for child test windows (T3 multi-window isolation).
@@ -1923,8 +1923,7 @@ pub fn test_web_page_snapshot<R: Runtime>(
         match handle.capture_webview().await {
           Ok(resp) => {
             use base64::Engine as _;
-            let png_base64 =
-              base64::engine::general_purpose::STANDARD.encode(resp.png.as_ref());
+            let png_base64 = base64::engine::general_purpose::STANDARD.encode(resp.png.as_ref());
             log::info!(
               "capture_webview success: {}x{} ({} base64 chars)",
               resp.width,

@@ -5,7 +5,10 @@ import {
 // openharmony-ability #145 split every bridge plugin into its own package
 // (`@ohos-rs/ability-plugin-*`); the core package no longer exports the
 // aggregate `allBridgePlugins` array, so this host lists its factories here.
-// The coverage matches the former aggregate minus the plugins removed
+// Entries are wrapped in `LazyPlugin`, but `BridgeHost.configurePlugins` still
+// calls every listed factory's `create()` to read its id and validate it, so
+// every listed plugin package (including FaultInjection) must be installed and
+// resolvable; the list covers the former aggregate minus the plugins removed
 // upstream (GlobalShortcut, WebviewUrl, WebviewCookie) plus WebviewSync.
 import { AccessibilityPlugin } from '@ohos-rs/ability-plugin-accessibility'
 import { AccountPlugin } from '@ohos-rs/ability-plugin-account'
@@ -71,6 +74,9 @@ export default class EntryAbility extends NativeAbility {
   // PluginManager and the STATIC_PLUGINS JS singletons belong to the process —
   // a spawned UIAbility instance must not re-load them into a second manager,
   // which would rewire their transport to the spawned instance's context.
+  // This module-level flag only stays true while the same ArkTS module runtime
+  // (and the N-API Env captured by `tauri_init_plugins`) is alive; a fresh
+  // runtime re-runs module initialization and re-runs `initTauriPlugins`.
   private static pluginsInitialized: boolean = false;
   // ArkTS-side BridgePlugin factories. These match the Rust-declared plugin ids in the
   // native module's ApplicationLifecycle.bridgePlugins; BridgeHostRegistry.prepare installs
@@ -241,11 +247,21 @@ export default class EntryAbility extends NativeAbility {
     console.info('[Tauri] ===== onWindowStageCreate =====');
     const win = windowStage.getMainWindowSync();
     await win.setWindowLayoutFullScreen(true);
-    await super.onWindowStageCreate(windowStage);
+    super.onWindowStageCreate(windowStage);
+    // openharmony-ability #145 made NativeAbility.onWindowStageCreate
+    // synchronous: the `window-stage-create` work (including
+    // `loadContentByName`) is queued instead of awaited. Enqueue a no-op
+    // behind it and wait for the lifecycle queue to settle so the window
+    // colors applied below are not overwritten by content loading.
+    try {
+      await this.enqueueLifecycleOperation('tauri-window-stage-barrier', async (): Promise<void> => {});
+    } catch (e) {
+      console.warn('[Tauri] window-stage lifecycle barrier failed: ' + (e as Error).message);
+    }
     console.info('[Tauri] ===== super.onWindowStageCreate done =====');
 
-    // Set window background AFTER super.onWindowStageCreate to avoid being
-    // overwritten by loadContentByName, and ONLY when tauri.conf's first
+    // Set window background AFTER the window-stage lifecycle barrier to avoid
+    // being overwritten by loadContentByName, and ONLY when tauri.conf's first
     // `app.windows` background_color is explicitly configured (issue
     // #224/C96) — setWindowBackgroundColor pins the window AND title-bar
     // background, so an unconditional call (even the old hardcoded white)

@@ -126,9 +126,9 @@ pub fn gen(
     log::warn!(
       "no packed openharmony-ability sibling checkout found (expected \
        openharmony-ability/dist/ohos-rs-ability-*.har); entry oh-package.json5 \
-       keeps the in-repo relative HAR paths — clone the repo next to your \
-       project, run `pnpm run pack` in it, or set OHOS_ABILITY_HAR to the \
-       packed core HAR and re-run init"
+       gets placeholder HAR paths — clone the repo next to your project, run \
+       `pnpm run pack` in it (or set OHOS_ABILITY_HAR to the packed core HAR) \
+       and re-run init"
     );
   }
 
@@ -151,19 +151,21 @@ pub fn gen(
       .to_string_lossy()
       .into_owned()
   };
-  // In-repo depth used when no packed HAR is discoverable (the build then
-  // fails at ohpm resolution with this path in the error).
+  // Placeholder paths used when no packed HAR is discoverable: the version is
+  // unknown until `pnpm run pack` runs (or OHOS_ABILITY_HAR is set), so keep
+  // the `<version>` placeholder instead of inventing an unversioned name that
+  // `pnpm run pack` never emits. The build fails at ohpm resolution.
   let fallback = |name: &str| format!("../../../../../../../openharmony-ability/dist/{name}");
   let fallback_root = |name: &str| format!("../../../../../../openharmony-ability/dist/{name}");
 
   let core_rel = core_har
     .as_ref()
     .map(|har| rel_from(&dest.join("entry_desktop"), har))
-    .unwrap_or_else(|| fallback("ohos-rs-ability.har"));
+    .unwrap_or_else(|| fallback("ohos-rs-ability-<version>.har"));
   let core_root_rel = core_har
     .as_ref()
     .map(|har| rel_from(&dest, har))
-    .unwrap_or_else(|| fallback_root("ohos-rs-ability.har"));
+    .unwrap_or_else(|| fallback_root("ohos-rs-ability-<version>.har"));
   map.insert("ability-har-rel", core_rel.as_str());
   map.insert("ability-har-root-rel", core_root_rel.as_str());
   for name in ABILITY_PLUGIN_HARS {
@@ -172,10 +174,13 @@ pub fn gen(
       .find(|(found, _)| *found == name)
       .map(|(_, path)| path.clone());
     let (entry_rel, root_rel) = match &har {
-      Some(har) => (rel_from(&dest.join("entry_desktop"), har), rel_from(&dest, har)),
+      Some(har) => (
+        rel_from(&dest.join("entry_desktop"), har),
+        rel_from(&dest, har),
+      ),
       None => (
-        fallback(&format!("ohos-rs-ability-plugin-{name}.har")),
-        fallback_root(&format!("ohos-rs-ability-plugin-{name}.har")),
+        fallback(&format!("ohos-rs-ability-plugin-{name}-<version>.har")),
+        fallback_root(&format!("ohos-rs-ability-plugin-{name}-<version>.har")),
       ),
     };
     map.insert(&format!("ability-plugin-har-rel-{name}"), entry_rel);
@@ -293,11 +298,13 @@ pub fn gen_with_plugins(
   )
 }
 
-/// Bridge plugin HARs that `pnpm run pack` emits into `openharmony-ability/dist`
-/// (openharmony-ability #145 split packaging). Every entry's oh-package.json5
-/// declares one dependency per name, and the ArkTS host imports the matching
-/// `@ohos-rs/ability-plugin-<name>` package.
-const ABILITY_PLUGIN_HARS: [&str; 16] = [
+/// Bridge plugin HARs that the Tauri entry declares and imports from
+/// `openharmony-ability/dist` (the Tauri-wired subset of what `pnpm run pack`
+/// emits — other pack outputs such as `audio`, `navigation`, `notification`
+/// and `system-state` are not wired by the Tauri scaffold). Every entry's
+/// oh-package.json5 declares one dependency per name, and the ArkTS host
+/// imports the matching `@ohos-rs/ability-plugin-<name>` package.
+pub(super) const ABILITY_PLUGIN_HARS: [&str; 16] = [
   "accessibility",
   "account",
   "app-control",
@@ -346,30 +353,108 @@ fn find_sibling_ability_hars(start: &Path) -> Option<AbilityHars> {
   }
 }
 
+/// Parsed HAR version `(numeric core, pre-release identifiers)`.
+type HarVersion = (Vec<u64>, Option<Vec<String>>);
+
+fn parse_har_version(version: &str) -> HarVersion {
+  // SemVer build metadata (`+...`) does not participate in precedence.
+  let version = version.split('+').next().unwrap_or(version);
+  let (core, pre) = match version.split_once('-') {
+    Some((core, pre)) => (core, Some(pre)),
+    None => (version, None),
+  };
+  let numbers = core
+    .split('.')
+    .map(|part| part.parse::<u64>().unwrap_or(0))
+    .collect();
+  let pre = pre.map(|pre| pre.split('.').map(String::from).collect());
+  (numbers, pre)
+}
+
+fn compare_har_versions(a: &HarVersion, b: &HarVersion) -> std::cmp::Ordering {
+  use std::cmp::Ordering;
+  let len = a.0.len().max(b.0.len());
+  for i in 0..len {
+    let x = a.0.get(i).copied().unwrap_or(0);
+    let y = b.0.get(i).copied().unwrap_or(0);
+    match x.cmp(&y) {
+      Ordering::Equal => {}
+      other => return other,
+    }
+  }
+  match (&a.1, &b.1) {
+    (None, None) => Ordering::Equal,
+    (None, Some(_)) => Ordering::Greater,
+    (Some(_), None) => Ordering::Less,
+    (Some(x), Some(y)) => {
+      for (xi, yi) in x.iter().zip(y.iter()) {
+        let order = match (xi.parse::<u64>(), yi.parse::<u64>()) {
+          (Ok(nx), Ok(ny)) => nx.cmp(&ny),
+          (Ok(_), Err(_)) => Ordering::Less,
+          (Err(_), Ok(_)) => Ordering::Greater,
+          (Err(_), Err(_)) => xi.cmp(yi),
+        };
+        if order != Ordering::Equal {
+          return order;
+        }
+      }
+      x.len().cmp(&y.len())
+    }
+  }
+}
+
+fn har_version_of(path: &Path, prefix: &str) -> HarVersion {
+  let name = path
+    .file_name()
+    .map(|name| name.to_string_lossy().into_owned())
+    .unwrap_or_default();
+  let version = name.strip_prefix(prefix).unwrap_or(&name);
+  parse_har_version(version.strip_suffix(".har").unwrap_or(version))
+}
+
+/// Sorts packed HAR paths by the version suffix after `prefix`: numeric
+/// segments compare as numbers (1.10.0 > 1.9.0) and a release sorts after
+/// its pre-releases.
+fn sort_by_har_version(paths: &mut [PathBuf], prefix: &str) {
+  paths.sort_by(|a, b| {
+    compare_har_versions(&har_version_of(a, prefix), &har_version_of(b, prefix))
+      .then_with(|| a.file_name().cmp(&b.file_name()))
+  });
+}
+
+/// True when `file_name` is `<prefix><version>.har` with a real version
+/// (the un-packed `<version>` placeholder and empty versions are rejected).
+pub(super) fn has_packed_har_version(file_name: &str, prefix: &str) -> bool {
+  file_name
+    .strip_prefix(prefix)
+    .and_then(|rest| rest.strip_suffix(".har"))
+    .is_some_and(|version| !version.is_empty() && !version.contains('<'))
+}
+
 /// Newest packed core HAR (`ohos-rs-ability-<version>.har`, not a
 /// `-plugin-` package) in a `dist` directory.
-fn core_har_in(dist: &Path) -> Option<PathBuf> {
+pub(super) fn core_har_in(dist: &Path) -> Option<PathBuf> {
   let mut candidates: Vec<PathBuf> = std::fs::read_dir(dist)
     .ok()?
     .filter_map(|entry| entry.ok())
     .map(|entry| entry.path())
     .filter(|path| {
-      path.extension().is_some_and(|ext| ext == "har")
-        && path.file_name().is_some_and(|name| {
-          let name = name.to_string_lossy();
-          name.starts_with("ohos-rs-ability-") && !name.contains("-plugin-")
-        })
+      let Some(name) = path.file_name().map(|name| name.to_string_lossy()) else {
+        return false;
+      };
+      has_packed_har_version(&name, "ohos-rs-ability-") && !name.contains("-plugin-")
     })
     .collect();
-  // Version-tagged names sort in release order; prefer the newest.
-  candidates.sort();
+  // Sort by parsed version (lexicographic order puts 1.9.0 after 1.10.0);
+  // prefer the newest.
+  sort_by_har_version(&mut candidates, "ohos-rs-ability-");
   candidates.pop()
 }
 
 /// Packed `ohos-rs-ability-plugin-<name>-<version>.har` artifacts sitting in
 /// the same directory as `core`. Missing names are simply absent from the
 /// result (the caller warns about them).
-fn ability_plugin_hars_beside(core: &Path) -> Vec<(&'static str, PathBuf)> {
+pub(super) fn ability_plugin_hars_beside(core: &Path) -> Vec<(&'static str, PathBuf)> {
   let Some(dist) = core.parent() else {
     return Vec::new();
   };
@@ -382,15 +467,13 @@ fn ability_plugin_hars_beside(core: &Path) -> Vec<(&'static str, PathBuf)> {
           .filter_map(|entry| entry.ok())
           .map(|entry| entry.path())
           .filter(|path| {
-            path.extension().is_some_and(|ext| ext == "har")
-              && path
-                .file_name()
-                .is_some_and(|file| file.to_string_lossy().starts_with(&prefix))
+            path.file_name()
+              .is_some_and(|file| has_packed_har_version(&file.to_string_lossy(), &prefix))
           })
           .collect()
       })
       .unwrap_or_default();
-    matches.sort();
+    sort_by_har_version(&mut matches, &prefix);
     if let Some(path) = matches.pop() {
       found.push((name, path));
     }
@@ -843,5 +926,83 @@ mod tests {
 
     assert!(report.added_patch.is_none());
     assert_eq!(report.patch_path_divergence, None);
+  }
+
+  #[test]
+  fn has_packed_har_version_rejects_placeholder_and_empty_versions() {
+    assert!(has_packed_har_version(
+      "ohos-rs-ability-1.0.0.har",
+      "ohos-rs-ability-"
+    ));
+    assert!(has_packed_har_version(
+      "ohos-rs-ability-plugin-menu-1.0.0-beta.9.har",
+      "ohos-rs-ability-plugin-menu-"
+    ));
+    assert!(!has_packed_har_version(
+      "ohos-rs-ability-<version>.har",
+      "ohos-rs-ability-"
+    ));
+    assert!(!has_packed_har_version("ohos-rs-ability-.har", "ohos-rs-ability-"));
+    assert!(!has_packed_har_version("ohos-rs-ability.har", "ohos-rs-ability-"));
+    assert!(!has_packed_har_version(
+      "ohos-rs-ability-1.0.0.zip",
+      "ohos-rs-ability-"
+    ));
+    assert!(!has_packed_har_version(
+      "ohos-rs-ability-plugin-menu-.har",
+      "ohos-rs-ability-plugin-menu-"
+    ));
+  }
+
+  #[test]
+  fn har_versions_sort_numerically_and_releases_after_prereleases() {
+    let mut paths = vec![
+      PathBuf::from("dist/ohos-rs-ability-1.0.0-beta.2.har"),
+      PathBuf::from("dist/ohos-rs-ability-1.0.0-beta.10.har"),
+      PathBuf::from("dist/ohos-rs-ability-1.9.0.har"),
+      PathBuf::from("dist/ohos-rs-ability-1.10.0.har"),
+      PathBuf::from("dist/ohos-rs-ability-1.0.0+5.har"),
+      PathBuf::from("dist/ohos-rs-ability-1.0.0-beta.11.har"),
+      PathBuf::from("dist/ohos-rs-ability-1.0.0.har"),
+      PathBuf::from("dist/ohos-rs-ability-1.0.0-beta.9.har"),
+    ];
+    sort_by_har_version(&mut paths, "ohos-rs-ability-");
+    let names: Vec<String> = paths
+      .iter()
+      .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+      .collect();
+    assert_eq!(
+      names,
+      [
+        "ohos-rs-ability-1.0.0-beta.2.har",
+        "ohos-rs-ability-1.0.0-beta.9.har",
+        "ohos-rs-ability-1.0.0-beta.10.har",
+        "ohos-rs-ability-1.0.0-beta.11.har",
+        "ohos-rs-ability-1.0.0+5.har",
+        "ohos-rs-ability-1.0.0.har",
+        "ohos-rs-ability-1.9.0.har",
+        "ohos-rs-ability-1.10.0.har",
+      ]
+    );
+
+    // Per-plugin prefix paths sort by the same rules.
+    let mut plugin_paths = vec![
+      PathBuf::from("dist/ohos-rs-ability-plugin-menu-1.0.0-beta.10.har"),
+      PathBuf::from("dist/ohos-rs-ability-plugin-menu-1.0.0.har"),
+      PathBuf::from("dist/ohos-rs-ability-plugin-menu-1.0.0-beta.9.har"),
+    ];
+    sort_by_har_version(&mut plugin_paths, "ohos-rs-ability-plugin-menu-");
+    let plugin_names: Vec<String> = plugin_paths
+      .iter()
+      .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+      .collect();
+    assert_eq!(
+      plugin_names,
+      [
+        "ohos-rs-ability-plugin-menu-1.0.0-beta.9.har",
+        "ohos-rs-ability-plugin-menu-1.0.0-beta.10.har",
+        "ohos-rs-ability-plugin-menu-1.0.0.har",
+      ]
+    );
   }
 }

@@ -2155,10 +2155,13 @@ pub struct WindowConfig {
   /// 20% in each step, ranging from 20% to 1000%. Requires `webview:allow-set-webview-zoom` permission
   /// - **OHOS (desktop)**: Injects the same `ctrl` + `-`/`=`/`0` polyfill, which zooms through
   /// `set_webview_zoom` (20% steps; effective range 100%–400%, because wry clamps ArkWeb's zoom
-  /// window to `[1.0, 4.0]`); `false` disables the shortcuts through the ArkUI key intercept. The
-  /// engine's own Ctrl combo zoom is pinned off at webview build (`zoomControlAccess`, API 22+).
-  /// On OHOS mobile the shortcuts are unsupported: tauri injects no polyfill and registers no
-  /// `set_webview_zoom` command there, so the keys do nothing.
+  /// window to `[1.0, 4.0]`). Main-window and sub-window webviews created by the builder pin
+  /// ArkWeb's own combo zoom off on API 22+ (`zoomControlAccess(false)`); below API 22 that
+  /// attribute is unavailable, so the engine's Ctrl zoom path can stay active alongside the
+  /// polyfill. When enabled the chords reach the polyfill, and when disabled the ArkUI key
+  /// intercept consumes the Ctrl zoom chords. On OHOS mobile the shortcuts are unsupported:
+  /// tauri injects no polyfill and registers no `set_webview_zoom` command there
+  /// (builder-created webviews still pin the engine combo zoom off on API 22+).
   ///
   /// - **Android / iOS**: Unsupported.
   #[serde(default, alias = "zoom-hotkeys-enabled")]

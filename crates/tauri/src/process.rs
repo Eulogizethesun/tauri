@@ -70,11 +70,13 @@ pub fn current_binary(_env: &Env) -> std::io::Result<PathBuf> {
 /// NOT relaunch the app on OHOS (verified on device), so `exit(0)` is only the
 /// fallback used when the bridge call fails.
 ///
-/// The bridge call needs the N-API `Env` of the app's main thread, so this
-/// function **must be called from the main thread** — the `Env` is retrieved
-/// from a thread-local and is unavailable on worker threads. When called from
-/// a worker thread the bridge call fails and the `exit(0)` fallback runs: the
-/// app exits and is NOT restarted. Prefer [`crate::AppHandle::restart`] or
+/// The bridge call needs the N-API `Env` of the app's main thread, recorded
+/// by `tauri_init_plugins` (`crate::ohos::main_thread_env`) when the ArkTS
+/// host initializes its plugins. That handle is only valid on the N-API main
+/// thread, so this function **must be called from the main thread**; when
+/// called from a worker thread the bridge call fails and the `exit(0)`
+/// fallback runs: the app exits and is NOT restarted.
+/// Prefer [`crate::AppHandle::restart`] or
 /// [`crate::AppHandle::request_restart`], which route the actual restart
 /// through the main-thread event loop regardless of the calling thread.
 ///
