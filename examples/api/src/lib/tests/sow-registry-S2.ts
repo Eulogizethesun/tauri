@@ -561,6 +561,6 @@ export const sowS2: SowItem[] = [
     group: '配置开关',
     name: '开启页面缩放',
     manual: ['§二十七|with_zoom_hotkeys(true) — 正常缩放'],
-    note: 'Ctrl+0 在 OHOS 可用：flag=true 时由 tauri polyfill 重置到 1.0，flag=false 时被拦截（引擎键盘组合缩放已在 API 22+ 固定关闭）——2026-12-15 修订',
+    note: 'Ctrl+0 在 OHOS desktop 可用：flag=true 时由 tauri polyfill 重置到 1.0，flag=false 时被拦截；移动端无 polyfill（零缩放）；引擎键盘组合缩放在 API 22+ 固定关闭（API 15–21 保持开启）——2026-12-15 修订，2026-12-18 补前置条件',
   },
 ];

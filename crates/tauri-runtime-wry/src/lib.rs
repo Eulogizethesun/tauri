@@ -1944,9 +1944,9 @@ pub enum EventLoopWindowTargetMessage {
   /// Sets the theme of the event loop.
   SetTheme(Option<Theme>),
   /// Sets the theme of the event loop and hands it a receipt closure that the
-  /// deferred OHOS completion drain fires with the verdict (`true` applied /
-  /// `false` failed, with the override rolled back). OHOS only: the tao event
-  /// loop only accepts receipts on targets where the deferred
+  /// deferred OHOS `setColorMode` completion fires with the verdict (`true`
+  /// applied / `false` failed, with the override rolled back). OHOS only: the
+  /// tao event loop only accepts receipts on targets where the deferred
   /// `setColorMode` completion exists.
   #[cfg(target_env = "ohos")]
   SetThemeWithReceipt(Option<Theme>, Box<dyn FnOnce(bool) + Send + 'static>),
@@ -3551,8 +3551,10 @@ impl<T: UserEvent> RuntimeHandle<T> for WryHandle<T> {
   }
 
   /// OHOS only: routes the theme change plus its receipt to the event loop,
-  /// which registers the receipt BEFORE applying the theme so the deferred
-  /// ArkTS `setColorMode` completion can never miss it. The bare
+  /// which submits the color-mode request through
+  /// `AppControlClient::set_color_mode` (request-id correlated). The receipt
+  /// fires from the bridge executor task that received the deferred ArkTS
+  /// `setColorMode` completion, not from an event-loop drain. The bare
   /// `Box<dyn FnOnce(bool) + Send + 'static>` unifies with tao's
   /// `ThemeReceipt` alias at the facade call.
   #[cfg(target_env = "ohos")]

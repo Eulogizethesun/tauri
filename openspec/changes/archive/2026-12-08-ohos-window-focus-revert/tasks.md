@@ -48,10 +48,11 @@
 - [x] 4.2 OHOS 编译与回归 — anchor: tao / tauri（交叉检查与设备 UT）
   —— tao OHOS 交叉 `cargo check` 通过；tao 设备 UT `--lib` 全绿；tauri host `cargo check`（tauri、tauri-utils、tauri-runtime-wry）通过
 - [x] 4.3 范围审计 — anchor: 三仓 grep（无代码锚点）
-  —— tao 仓库 diff 仅含本 change 列出的文件；`git status` 无 schema.json/无关 churn；tauri 仓库仅 openspec change 目录新增
+  —— tao 仓库 diff 仅含本 change 列出的文件；`git status` 无 schema.json/无关 churn；tauri 仓库新增本 change 目录（`openspec/changes/ohos-window-focus-revert/`），并在实现提交 `64f47b396` 同步修改了 3.2 的公开文档：`crates/tauri-utils/src/config.rs`、`crates/tauri/src/webview/webview_window.rs`、`crates/tauri/src/window/mod.rs`
 
 ## Workflow follow-up
 
-- 可选（非门禁）：用 D:/xuqiu/tauri-3.0/demos/focusdemo 重建 HAP，在 HAD-W24 复验"`focused(false)` 创建后数字键正常 + 窗口 Focusable:true"（无需改 demo 代码）。
-- ship 阶段：用户确认后再 commit/push；PR 描述采用 design.md「PR 描述（回退原因）」小节，说明为何回退。
-- 归档 change 并同步 live specs。
+> **归档后状态（2026-12-18 注）**：本 change 已归档（提交 `8b46eedf8`），live specs 已同步，实现已合入 PR；以下三条为归档时遗留的待办记录，均已完成：
+- [x] 可选（非门禁）：用 D:/xuqiu/tauri-3.0/demos/focusdemo 重建 HAP，在 HAD-W24 复验"`focused(false)` 创建后数字键正常 + 窗口 Focusable:true"（无需改 demo 代码）。—— 2026-12-08 已用 demos/focusdemo 实测（默认 focused 正常；运行期 set_focusable(true) 后可达）
+- [x] ship 阶段：用户确认后再 commit/push；PR 描述采用 design.md「PR 描述（回退原因）」小节，说明为何回退。—— 已推入 PR
+- [x] 归档 change 并同步 live specs。—— 已完成（`8b46eedf8`）

@@ -74,7 +74,8 @@ openharmony-ability-plugin-window = { path = "../../../../openharmony-ability/cr
 openharmony-ability-plugin-fault-injection = { path = "../../../../openharmony-ability/crates/plugin-fault-injection", optional = true }
 tauri-plugin-dialog = { path = "../../../../plugins-workspace/plugins/dialog" }
 tauri-plugin-single-instance = { path = "../../../../plugins-workspace/plugins/single-instance" }
-tauri-plugin-global-shortcut = { path = "../../../../plugins-workspace/plugins/global-shortcut" }
+# `api-14` links OH_Input_AddHotkeyMonitor (API 14+); the demo targets API 26.
+tauri-plugin-global-shortcut = { path = "../../../../plugins-workspace/plugins/global-shortcut", features = ["api-14"] }
 tauri-plugin-deep-link = { path = "../../../../plugins-workspace/plugins/deep-link" }
 tauri-plugin-store = { path = "../../../../plugins-workspace/plugins/store" }
 tauri-plugin-sql = { path = "../../../../plugins-workspace/plugins/sql", features = ["sqlite"] }

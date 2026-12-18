@@ -6,6 +6,8 @@ wry 的 `with_clipboard(bool)` 在 OHOS 后端被静默丢弃——`InnerWebView
 
 ## What Changes
 
+> **2026-12-18 结构名注**：下列为当时的实现（ability #63 之前）。#63 现行位置：`plugins/webview/src/main/ets/WebviewContracts.ets` 的 `WebviewCreatePayload.clipboard?: boolean | null`、`WebviewWindowBinding.ets` 的 `WebviewShortcutPolicy`/`resolveShortcutPolicy`/`matchesClipboardKey`/`CTRL_CLIPBOARD_CHARS`/`CTRL_CLIPBOARD_KEYCODES`/`entryPolicies`/priority-50 拦截器、`WebviewEntryFactory.ets`/`WebviewSurface.ets` 透传、`plugins/menu/src/main/ets/MenuPlugin.ets` 的 `editTarget.isClipboardAllowed?.()`（`accelerator_matcher.ets` 的 `CLIPBOARD_ACCELERATORS` 仍在）。
+
 - **wry**：`src/ohos/mod.rs` `new_inner` 显式解构 `clipboard`，调用 `WebViewBuilder::clipboard(clipboard)`
 - **openharmony-ability (Rust)**：`WebViewBuilder` 新增 `clipboard: Option<bool>` 字段 + setter；`WebViewInitData` 新增 `clipboard` 字段；`build()` 透传
 - **openharmony-ability (ArkTS)**：`WebviewInitData` 接口加 `clipboard?: boolean`；`accelerator_matcher.ets` 新增 per-window flag 存储（`setClipboardEnabled`/`isClipboardEnabled`/`clearClipboardEnabled`）+ `AcceleratorMatcher.matchesClipboardShortcut(event)`；`ArkHelper.createWebview` 注册 flag；`MainPage`/`FloatPage` `onKeyPreIme` 在 flag=false 且匹配 CLIPBOARD_ACCELERATORS 时 `return true` 消费事件

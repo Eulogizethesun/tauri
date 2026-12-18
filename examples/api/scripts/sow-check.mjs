@@ -92,7 +92,7 @@ export async function bundleEval(entryPath, esbuildPath) {
     // plugins-workspace 的 dist-js 构建产物（file: 依赖目标，git 不入库），
     // 照样能跑 `npm run sow:check`。
     external: ['@tauri-apps/*'],
-    // import.meta.env 只出现在函数体内（driver-generated.ts:962），CJS 下被 esbuild 摦平，不求值不触发
+    // import.meta.env 只出现在函数体内（driver-generated.ts 的 skipModalWaitOnUnattendedBuild），CJS 下被 esbuild 摦平，不求值不触发
   });
   const code = result.outputFiles.map((f) => f.text).join('\n');
   const mod = { exports: {} };

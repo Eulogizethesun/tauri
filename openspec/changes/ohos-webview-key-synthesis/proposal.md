@@ -15,7 +15,7 @@ ArkWeb 在 OHOS 上把物理键盘文本录入路由到 IME 插入管线（2026-
 
 ## What Changes
 
-全部改动在 openharmony-ability 仓（铁律#1），tauri/tao/wry 零改动：
+全部改动在 openharmony-ability 仓（铁律#1），tauri/tao/wry 零改动。下列是当时的实现（`native_ability/.../helper/key_synthesis.ets` + `MainPage.onKeyPreIme` + `WebviewPlugin.ets`）；openharmony-ability#63 已把它重构为 `plugins/webview/src/main/ets/WebviewKeySynthesis.ets`（`KeySynthesisSession`、`KEY_SYNTHESIS_SHIM`）与 `WebviewWindowBinding.ets`（每窗口绑定、priority-50 拦截器焦点合成路径），`MainPage.onKeyPreIme` 的合成接线已移除：
 
 - **新增 `native_ability/src/main/ets/helper/key_synthesis.ets`**：
   - 按下键集合（Set 法 repeat 检测，与 tao `PRESSED_KEYS` 同构）

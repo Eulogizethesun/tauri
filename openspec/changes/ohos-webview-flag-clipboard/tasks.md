@@ -1,5 +1,7 @@
 # ohos-webview-flag-clipboard Tasks
 
+> **2026-12-18 结构名注**：以下路径/符号为验证时的实现（openharmony-ability#63 之前）。#63 之后对应位置：`WebViewInitData.clipboard` → `plugins/webview/src/main/ets/WebviewContracts.ets` 的 `WebviewCreatePayload.clipboard`；per-window flag 存储与 `MainPage`/`FloatPage` 的 `onKeyPreIme` 拦截 → `plugins/webview/src/main/ets/WebviewWindowBinding.ets` 的 `entryPolicies`/`resolveShortcutPolicy`/`matchesClipboardKey`/`CTRL_CLIPBOARD_CHARS`/`CTRL_CLIPBOARD_KEYCODES` 与 priority-50 拦截器；`matchesClipboardShortcut` → `MenuPlugin.ets` 的 `editTarget.isClipboardAllowed?.()` 与 `accelerator_matcher.ets` 的 `CLIPBOARD_ACCELERATORS`。
+
 ## 1. Rust flag 转发 + NAPI 桥接
 
 - [x] 1.1 `openharmony-ability/crates/ability/src/webview/mod.rs`：`WebViewBuilder` 新增 `pub clipboard: Option<bool>` 字段

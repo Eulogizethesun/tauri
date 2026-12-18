@@ -1274,7 +1274,8 @@ pub struct CreateUIAbilityWindowRacyAttrsResult {
   /// Whether manager.get_webview_window(label) succeeded after build.
   pub webview_acquired: bool,
   /// The pre-allocated OHOS window id for this spawned instance, for hilog
-  /// correlation (0 when the label registry has no entry yet).
+  /// correlation, read back through `Window::ohos_window_id` (0 when the
+  /// runtime has no OHOS window id for it).
   pub ohos_window_id: i64,
   /// Runtime device-form query — see CreateUIAbilityWindowResult::mobile_form.
   /// On a mobile-form build the spawn fails fast (desktop-only gate) and
@@ -1394,7 +1395,8 @@ pub struct CreateFloatWindowRacyAttrsResult {
   /// Whether manager.get_webview_window(label) succeeded after build.
   pub webview_acquired: bool,
   /// The pre-allocated OHOS window id for this sub-window, for hilog
-  /// correlation (0 when the label registry has no entry yet).
+  /// correlation, read back through `Window::ohos_window_id` (0 when the
+  /// runtime has no OHOS window id for it).
   pub ohos_window_id: i64,
 }
 
@@ -1596,9 +1598,8 @@ pub fn get_device_form() -> tauri::Result<DeviceFormResult> {
 }
 
 /// Test hook (openspec multi-uiability-windows test-plan §3): returns the calling
-/// window's pre-allocated UIAbility window id. Resolves the webview label through
-/// the same registry deep-link uses (design.md D9), so a page can read back its
-/// own instance id — the primary window and never-spawned labels resolve to 0.
+/// window's OS-level OHOS window id via `Window::ohos_window_id`, falling back
+/// to 0 when the runtime has none.
 #[cfg(target_env = "ohos")]
 #[derive(serde::Serialize)]
 pub struct CurrentWindowIdResult {
@@ -3122,6 +3123,33 @@ pub fn dump_coverage() {
   log::info!("[cov-dump] __llvm_profile_write_file() returned {}", rc);
 }
 
+/// JSON payload mirror of the fault-injection plugin's `FaultRuleWire` /
+/// `FaultOutcomeWire` wire format (camelCase keys, as the former serde
+/// rename attributes on the plugin types specified).
+///
+/// Since openharmony-ability #150 the plugin's napi wire types no longer
+/// derive serde, so the command parses the incoming JSON into this local
+/// mirror and converts the fields into the plugin types explicitly.
+#[cfg(all(target_env = "ohos", feature = "fault-injection"))]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FaultRulePayload {
+  plugin_id: String,
+  action: Option<String>,
+  outcome: FaultOutcomePayload,
+  hits: Option<i32>,
+}
+
+#[cfg(all(target_env = "ohos", feature = "fault-injection"))]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FaultOutcomePayload {
+  kind: String,
+  code: Option<i32>,
+  message: Option<String>,
+  ms: Option<u32>,
+}
+
 /// Set a fault injection rule on the OHOS bridge.
 ///
 /// Injects a failure (error / exception / delay / timeout) into the next
@@ -3136,14 +3164,27 @@ pub fn dump_coverage() {
 #[cfg(all(target_env = "ohos", feature = "fault-injection"))]
 #[command]
 pub async fn fault_injection_set_rule(rule: serde_json::Value) -> tauri::Result<()> {
-  use openharmony_ability_plugin_fault_injection::{FaultInjectionExt, FaultRuleWire};
+  use openharmony_ability_plugin_fault_injection::{
+    FaultInjectionExt, FaultOutcomeWire, FaultRuleWire,
+  };
   let oha_app = tauri::ohos::APP
     .lock()
     .map_err(|e| anyhow::anyhow!("APP mutex poisoned: {e}"))?
     .as_ref()
     .ok_or_else(|| anyhow::anyhow!("OpenHarmonyApp not initialized"))?
     .clone();
-  let wire: FaultRuleWire = serde_json::from_value(rule)?;
+  let payload: FaultRulePayload = serde_json::from_value(rule)?;
+  let wire = FaultRuleWire {
+    plugin_id: payload.plugin_id,
+    action: payload.action,
+    outcome: FaultOutcomeWire {
+      kind: payload.outcome.kind,
+      code: payload.outcome.code,
+      message: payload.outcome.message,
+      ms: payload.outcome.ms,
+    },
+    hits: payload.hits,
+  };
   oha_app
     .fault_injection()
     .map_err(|e| anyhow::anyhow!("fault_injection: {e}"))?

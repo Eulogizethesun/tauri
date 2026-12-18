@@ -11,6 +11,7 @@
 # build 不需设备 SN；install/launch 用 DEVICE_SN。便于只重 install/launch 抓日志。
 
 set -e
+set -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -52,10 +53,12 @@ echo ""
 # HARs under `dist/` (produced by `pnpm run pack`); the core artifact is the
 # `ohos-rs-ability-<version>.har` that is not a `-plugin-` package.
 ABILITY_ROOT="$PROJECT_ROOT/../openharmony-ability"
-ABILITY_HAR="$(ls -t "$ABILITY_ROOT"/dist/ohos-rs-ability-*.har 2>/dev/null | grep -v -- '-plugin-' | head -1)"
-if [ -z "$ABILITY_HAR" ]; then
-    ABILITY_HAR="$ABILITY_ROOT/dist/ohos-rs-ability.har"
-fi
+# Select the newest packed core HAR by version, mirroring the CLI's
+# `core_har_in` (`has_packed_har_version` rejects the `<version>` placeholder;
+# `sort_by_har_version` orders by parsed version, not mtime; `sort -V` matches
+# semver ordering for these names). There is no un-versioned fallback: `pnpm
+# run pack` never produces `dist/ohos-rs-ability.har` and the CLI rejects it.
+ABILITY_HAR="$(ls "$ABILITY_ROOT"/dist/ohos-rs-ability-*.har 2>/dev/null | grep -v -- '-plugin-' | grep -v '<' | sort -V | tail -1 || true)"
 
 if [ -d "$ABILITY_ROOT" ]; then
     ABILITY_CHANGED=false
@@ -72,10 +75,13 @@ if [ -d "$ABILITY_ROOT" ]; then
     if [ "$ABILITY_CHANGED" = true ]; then
         echo ">>> Step 0: Rebuilding openharmony-ability HARs (pnpm run pack)..."
         pushd "$ABILITY_ROOT" > /dev/null
-        pnpm run pack 2>&1 | tail -5
+        if ! pnpm run pack 2>&1 | tail -5; then
+            popd > /dev/null
+            echo "ERROR: pnpm run pack failed in $ABILITY_ROOT — refusing to continue with stale HARs." >&2
+            exit 1
+        fi
         popd > /dev/null
-        echo "    HARs rebuilt; syncing into the project..."
-        (cd "$OHOS_PROJECT" && ohpm install --all 2>&1 | tail -2)
+        echo "    HARs rebuilt; cargo tauri ohos build (Step 2) syncs them — no manual ohpm install."
     else
         echo ">>> Step 0: openharmony-ability HARs are up-to-date, skipping."
     fi

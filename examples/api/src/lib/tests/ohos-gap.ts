@@ -1,4 +1,5 @@
 import { skip, type TestCase } from '../test-runner';
+import { isOhosClipboardReadDenied } from './plugins';
 
 function assert(condition: boolean, msg: string) {
   if (!condition) throw new Error(msg);
@@ -361,6 +362,11 @@ export const ohosGapTests: TestCase[] = [
       const marker = `tauri-gap-html-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       try {
         await writeHtml(`<b>${marker}</b>`, marker);
+      } catch (e) {
+        if (isMissing(e)) skip(`clipboard writeHtml not available (pre-task1): ${e}`);
+        throw e;
+      }
+      try {
         const back = await readText();
         assert(typeof back === 'string', `readText should return string, got ${typeof back}`);
         // OHOS without the READ_PASTEBOARD grant resolves an empty read instead
@@ -371,10 +377,12 @@ export const ohosGapTests: TestCase[] = [
         if (back === '') {
           const { platform } = await import('@tauri-apps/plugin-os');
           if (platform() !== 'ohos') {
-            // Non-OHOS backends expose the same empty read when the html
-            // flavor is unsupported; that is an environment capability gap,
-            // not a round-trip defect, so do not fail the suite on it.
-            skip('readText resolved empty after writeHtml (backend does not surface the html/text flavor; capability gap, not a transport failure)');
+            // Non-OHOS backends (arboard) implement `set_html(html, alt_text)`
+            // and `read_text` returns the altText: an empty read here means
+            // writeHtml did not land or readText regressed — fail, never skip.
+            throw new Error(
+              'readText resolved empty after writeHtml(html, altText) on a non-OHOS backend — writeHtml/readText round-trip regression'
+            );
           }
           // Discriminator: write this run's marker as plain text and read it
           // back. If the plain-text path also reads empty, the pasteboard is
@@ -391,12 +399,8 @@ export const ohosGapTests: TestCase[] = [
             await probeWrite(probe);
             probed = await probeRead();
           } catch (e) {
-            const pm = String((e as Error)?.message ?? e);
-            if (
-              pm.includes('READ_PASTEBOARD') ||
-              pm.includes('Call system api failed: 201') ||
-              isMissing(e)
-            ) {
+            if (isMissing(e)) skip(`clipboard readText not available: ${e}`);
+            if (await isOhosClipboardReadDenied(e)) {
               skip(`readText unavailable (READ_PASTEBOARD not granted) — known OHOS platform limitation; writeHtml round-trip unverifiable here: ${e}`);
             }
             throw e;
@@ -428,16 +432,15 @@ export const ohosGapTests: TestCase[] = [
         // let the READ_PASTEBOARD/pasteboard-rejection matching below rewrite
         // it into a different skip message.
         if (m.startsWith('skip:')) throw e;
-        if (isMissing(e)) skip(`clipboard writeHtml/readText not available (pre-task1): ${e}`);
-        // OHOS without the restricted READ_PASTEBOARD grant: the ArkTS bridge
-        // reads empty, the native transport surfaces the service rejection
-        // ("Call system api failed: 201 …") — both are the documented
-        // platform limitation, so skip honestly instead of failing.
-        if (m.includes('READ_PASTEBOARD') || m.includes('Call system api failed: 201')) {
-          const { platform } = await import('@tauri-apps/plugin-os');
-          if (platform() === 'ohos') {
-            skip('readText denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
-          }
+        if (isMissing(e)) skip(`clipboard readText not available (pre-task1): ${e}`);
+        // OHOS without the restricted READ_PASTEBOARD grant: the client
+        // reports it as AuthorizationRequired or the pasteboard error code
+        // 201 (both matched structurally by isOhosClipboardReadDenied; the
+        // generic "check READ_PASTEBOARD" wrapper text is NOT matched).
+        // writeHtml ran in its own try above, so only read-side errors reach
+        // this match.
+        if (await isOhosClipboardReadDenied(e)) {
+          skip('readText denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         }
         throw e;
       }

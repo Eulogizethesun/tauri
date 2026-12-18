@@ -6,43 +6,46 @@
 **取代**：`webview-desktop-features` spec 中「R82 Clipboard attribute is always-on」旧决策
 
 ## 背景
-ArkWeb 默认允许页面剪贴板访问。wry 的 `clipboard` 字段在 `wry/src/ohos/mod.rs:61-84` 解构时落入 `..` catch-all 被丢弃，开发者设 false 无法禁用。`accelerator_matcher.ets` 已有 `CLIPBOARD_ACCELERATORS` 集合用于「菜单加速器跳过剪贴板键」；本计划在 `native_ability` 新增 `WebviewKeyPolicy`（`helper/webview_key_policy.ets`），其 `CLIPBOARD_KEYS` 与该集合互为镜像（native_ability 不得依赖可选的 menu 插件；集合同步责任见 spec 协调 Requirement）。
+ArkWeb 默认允许页面剪贴板访问。wry 的 `clipboard` 字段在 `wry/src/ohos/mod.rs` 解构时落入 `..` catch-all 被丢弃，开发者设 false 无法禁用。`plugins/menu/src/main/ets/accelerator_matcher.ets` 已有 `CLIPBOARD_ACCELERATORS` 集合用于「菜单加速器跳过剪贴板键」；本计划在 ArkTS 侧新增每个 controller 条目的剪贴板策略，其键集合 `CTRL_CLIPBOARD_CHARS`/`CTRL_CLIPBOARD_KEYCODES` 与该集合互为镜像（webview 插件不得依赖可选的 menu 插件；集合同步责任见 spec 协调 Requirement）。
+
+> **2026-12-18 结构名更正**：下文各 Phase 是验证时的设计记录（`native_ability` 的 `helper/webview_key_policy.ets` `WebviewKeyPolicy`/`CLIPBOARD_KEYS`、`WebviewInitData`、`DefaultWebview.ets`、`MainPage`/`FloatPage` 的 `onKeyPreIme` 接入）。openharmony-ability#63 已把实现重构进 `plugins/webview/src/main/ets/`：`WebviewContracts.ets` 的 `WebviewCreatePayload.clipboard?: boolean | null`、`WebviewWindowBinding.ets` 的 `WebviewShortcutPolicy`/`resolveShortcutPolicy`/`matchesClipboardKey`/`CTRL_CLIPBOARD_CHARS`/`CTRL_CLIPBOARD_KEYCODES`/`entryPolicies` 与 priority-50 `onKeyPreIme` 拦截器、`WebviewEntryFactory.ets`/`WebviewSurface.ets` 的策略透传，菜单侧 `MenuPlugin.ets` 的 `editTarget.isClipboardAllowed?.()`。
 
 ## Phase 列表
 
 | Phase | 名称 | 涉及层 | 预估文件 | 验证方式 |
 |-------|------|--------|---------|---------|
 | 1 | ETS 端 onKeyPreIme 拦截 | ArkTS | 3 | clipboard=false 时 Ctrl+C 不复制 |
-| 2 | Rust flag 转发 + NAPI 桥接 | wry+OHA | 4 | WebviewInitData.clipboard 正确传递 |
+| 2 | Rust flag 转发 + NAPI 桥接 | wry+OHA | 4 | `WebviewCreatePayload.clipboard` 正确传递（验证时名为 `WebviewInitData.clipboard`） |
 | 3 | 验证与协调 | 全栈 | 0 | clipboard=true 原生行为 + 与加速器协调 |
 
 ## Phase 详细说明
 
 ### Phase 1: ETS 端 onKeyPreIme 拦截
-- **目标**：在 `MainPage.ets` / `FloatPage.ets` 的 `onKeyPreIme` 中新增剪贴板拦截分支；在 `WebviewInitData` 新增 `clipboard?: boolean` 字段
-- **文件列表**：
-  - `openharmony-ability/native_ability/src/main/ets/webview/DefaultWebview.ets`（`WebviewInitData` 加 `clipboard` 字段）
-  - `openharmony-ability/native_ability/src/main/ets/components/MainPage.ets`（onKeyPreIme 加拦截分支）
-  - `openharmony-ability/native_ability/src/main/ets/components/FloatPage.ets`（同上，浮窗路径）
-- **拦截逻辑**（伪代码）：
+- **目标**（#63 现行实现）：在 `WebviewWindowBinding.ets` 的 priority-50 `onKeyPreIme` 拦截器中按当前 controller 条目的策略拦截剪贴板组合键；`WebviewCreatePayload`（`WebviewContracts.ets`）新增 `clipboard?: boolean | null` 字段，由 `resolveShortcutPolicy(clipboard, zoomHotkeys)`（缺省 `?? true`）写入 `entryPolicies`
+- **文件列表（#63 现行）**：
+  - `openharmony-ability/plugins/webview/src/main/ets/WebviewContracts.ets`（`WebviewCreatePayload.clipboard`）
+  - `openharmony-ability/plugins/webview/src/main/ets/WebviewWindowBinding.ets`（`WebviewShortcutPolicy`、`resolveShortcutPolicy`、`CTRL_CLIPBOARD_CHARS`/`CTRL_CLIPBOARD_KEYCODES`、`matchesClipboardKey`、priority-50 拦截器、`isClipboardAllowed()`）
+  - `openharmony-ability/plugins/webview/src/main/ets/WebviewEntryFactory.ets` / `WebviewSurface.ets`（create 载荷到 `attachController`/`onEntryFocus` 的策略透传）
+  - `openharmony-ability/plugins/menu/src/main/ets/MenuPlugin.ets`（`editTarget.isClipboardAllowed?.()` 放行分支）
+- 验证时（#63 之前）的实现：`native_ability/src/main/ets/helper/webview_key_policy.ets` 的 `WebviewKeyPolicy`/`CLIPBOARD_KEYS`、`webview/DefaultWebview.ets` 的 `WebviewInitData.clipboard`、`components/MainPage.ets` 与 `FloatPage.ets` 的 `onKeyPreIme` 接入——均已在 #63 移除/迁移
+- **拦截逻辑**（伪代码，与 #63 现实现一致）：
   ```ts
-  // 在 AcceleratorMatcher.matches 调用之前
-  if (event.type === KeyType.Down && data?.clipboard !== true) {
-    const combo = buildCombo(event); // ctrl+c / ctrl+x / ...
-    if (CLIPBOARD_ACCELERATORS.has(combo)) return true; // 消费，阻止下发 ArkWeb
+  // WebviewWindowBinding priority-50 onKeyPreIme interceptor
+  if (event.type === KeyType.Down && !this.clipboard && matchesClipboardKey(event)) {
+    return true; // clipboard=false 的 c/x/v/a/z/y
   }
   ```
 - **协调**：与 `AcceleratorMatcher.matches` 既有的 CLIPBOARD_ACCELERATORS 跳过逻辑正交——matcher 总是跳过剪贴板键（返回 false 不触发菜单），拦截器在 flag=false 时消费。两者组合见 spec 协调 Requirement。
 - **依赖**：Phase 2 提供 `data.clipboard` 字段；Phase 1 可先用硬编码 false 验证拦截，再接 Phase 2
 
 ### Phase 2: Rust flag 转发 + NAPI 桥接
-- **目标**：`InnerWebView::new_inner` 显式解构 `clipboard`，经 `WebViewBuilder::clipboard(bool)` → NAPI → ArkTS `WebviewInitData.clipboard`
+- **目标**：`InnerWebView::new_inner` 显式解构 `clipboard`，经 `WebViewBuilder::clipboard(bool)` → NAPI → ArkTS `WebviewCreatePayload.clipboard`（验证时名为 `WebviewInitData.clipboard`）
 - **文件列表**：
   - `wry/src/ohos/mod.rs`（解构 `clipboard`，调用 `.clipboard(clipboard)`）
   - `openharmony-ability/crates/ability/src/native_web/mod.rs`（`WebViewBuilder` 加 `clipboard` setter，存入 init data）
   - `openharmony-ability/crates/ability/src/helper/webview.rs`（如需 NAPI 透传，视实现而定）
-  - `openharmony-ability/native_ability/src/main/ets/webview/DefaultWebview.ets`（`WebviewInitData.clipboard` 字段已在 Phase 1 添加；本 Phase 确认 build 路径透传）
-- **依赖**：Phase 1 的 `WebviewInitData.clipboard` 字段定义
+  - `openharmony-ability/plugins/webview/src/main/ets/WebviewContracts.ets`（`WebviewCreatePayload.clipboard`；#63 前在 `native_ability/src/main/ets/webview/DefaultWebview.ets` 的 `WebviewInitData`）
+- **依赖**：Phase 1 的 `WebviewCreatePayload.clipboard` 字段定义
 
 ### Phase 3: 验证与协调
 - **目标**：端到端验证三种场景 + 与菜单加速器协调

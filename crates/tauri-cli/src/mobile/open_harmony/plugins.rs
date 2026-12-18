@@ -1263,6 +1263,8 @@ pub fn update_entry_ability(
   let content = fs::read_to_string(&ability_path)
     .with_context(|| format!("failed to read {}", ability_path.display()))?;
 
+  ensure_current_entry_ability_template(project_dir, entry_module, &content)?;
+
   let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
 
   // Anchors: the `@tauri/app` import for new plugin imports, and the
@@ -1346,6 +1348,66 @@ pub fn update_entry_ability(
   Ok(())
 }
 
+/// Fails when a generated entry host predates openharmony-ability #145 and
+/// the tauri template changes that came with it: the synchronous
+/// `NativeAbility.onCreate` / `onWindowStageCreate` handshake (an old
+/// `await super.onCreate(...)` does not wait for session initialization), the
+/// plugin-registry poll fallback, and on desktop the `WindowAbility` host
+/// (`windowability/WindowAbility.ets`, its `module.json5` multiton entry and
+/// `independentWindowAbility` on `EntryAbility`; without them independent
+/// windows silently degrade to sub-windows). Rewriting those hosts line by
+/// line is unreliable, so fail with a clear regeneration hint instead of
+/// leaving a half-migrated project.
+fn ensure_current_entry_ability_template(
+  project_dir: &Path,
+  entry_module: &str,
+  content: &str,
+) -> Result<()> {
+  let mut stale: Vec<&str> = Vec::new();
+  if content.contains("await super.onCreate(")
+    || (content.contains("onCreate(want: Want")
+      && !content.contains("tauri-plugin-init-barrier"))
+  {
+    stale.push("synchronous onCreate lifecycle barrier");
+  }
+  if content.contains("await super.onWindowStageCreate(")
+    || (content.contains("onWindowStageCreate(windowStage: window.WindowStage")
+      && !content.contains("tauri-window-stage-barrier"))
+  {
+    stale.push("synchronous onWindowStageCreate lifecycle barrier");
+  }
+  if content.contains("tauri_init_plugins") && !content.contains("attempts < 12") {
+    stale.push("plugin-registry poll fallback");
+  }
+  if entry_module == "entry_desktop" {
+    if !content.contains("independentWindowAbility") {
+      stale.push("independentWindowAbility = WindowAbility");
+    }
+    let window_ability = project_dir
+      .join(entry_module)
+      .join("src/main/ets/windowability/WindowAbility.ets");
+    if !window_ability.exists() {
+      stale.push("windowability/WindowAbility.ets");
+    }
+    let module_json = project_dir.join(entry_module).join("src/main/module.json5");
+    let has_window_ability_decl = fs::read_to_string(&module_json)
+      .map(|decl| {
+        decl.contains("\"WindowAbility\"") && decl.contains("\"launchType\": \"multiton\"")
+      })
+      .unwrap_or(false);
+    if !has_window_ability_decl {
+      stale.push("module.json5 WindowAbility (launchType multiton)");
+    }
+  }
+  if !stale.is_empty() {
+    bail!(
+      "{entry_module} uses an older tauri OHOS template (missing: {}); re-run `tauri ohos init` to regenerate the generated project, then rebuild",
+      stale.join(", ")
+    );
+  }
+  Ok(())
+}
+
 /// ArkTS bridge plugin factories shipped by the split
 /// `@ohos-rs/ability-plugin-*` packages (openharmony-ability #145) and
 /// registered in the generated EntryAbility's `bridgePlugins` array. Each
@@ -1357,7 +1419,10 @@ pub fn update_entry_ability(
 /// The coverage equals the former aggregate `allBridgePlugins` array minus the
 /// plugins #145 removed upstream (`GlobalShortcutPlugin`, now bound natively by
 /// tauri's global-shortcut plugin; `WebviewUrlPlugin`/`WebviewCookiePlugin`,
-/// replaced by the single `WebviewSyncPlugin`) plus `FaultInjectionPlugin`.
+/// replaced by the single `WebviewSyncPlugin`) and minus the former
+/// `AudioPlugin`, `NavigationPlugin`, `NotificationPlugin` and
+/// `SystemStatePlugin`, which this host does not register (not part of the
+/// CLI's `ABILITY_PLUGIN_HARS` set), plus `FaultInjectionPlugin`.
 /// Entries are wrapped in `LazyPlugin`, but `BridgeHost.configurePlugins` still
 /// calls every listed factory's `create()` to read its id and validate it, so
 /// the list may only contain factories whose packages are installed and
@@ -2802,16 +2867,19 @@ pub fn inject_plugins(tauri_dir: &Path, project_dir: &Path) -> Result<Vec<Plugin
 
   let detected_plugins = detect_all_plugins(tauri_dir).context("Plugin detection failed")?;
 
+  // An empty plugin set must still run the config/EntryAbility sync below:
+  // projects with only Rust-only plugins still carry generated hosts that may
+  // predate the current template, and migrate_ability_split_dependencies has
+  // already switched their packages to the split HARs.
   if detected_plugins.is_empty() {
-    log::info!("No OpenHarmony-compatible plugins detected, continuing");
-    return Ok(vec![]);
+    log::info!("No OpenHarmony-compatible plugins detected, continuing to host sync");
+  } else {
+    log::info!(
+      "Detected {} OpenHarmony plugins: {:?}",
+      detected_plugins.len(),
+      detected_plugins.iter().map(|p| &p.name).collect::<Vec<_>>()
+    );
   }
-
-  log::info!(
-    "Detected {} OpenHarmony plugins: {:?}",
-    detected_plugins.len(),
-    detected_plugins.iter().map(|p| &p.name).collect::<Vec<_>>()
-  );
 
   let metadata: Vec<PluginMeta> = detected_plugins
     .iter()

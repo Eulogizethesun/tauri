@@ -525,25 +525,23 @@ impl<R: Runtime> AppHandle<R> {
   /// dispatch result is propagated, so the caller can tell "never dispatched"
   /// apart from a delivered change.
   ///
-  /// On OHOS the wry runtime queues the receipt with the event loop and the
-  /// deferred ArkTS `setColorMode` tick fires it with the real verdict (at
-  /// most once — a dropped receipt drops the command side's oneshot sender
-  /// with it, so the awaiting receiver resolves immediately on the
-  /// dropped-channel arm instead of waiting out the command-side timeout;
-  /// only a receipt that stays alive without a verdict keeps the caller
-  /// waiting until that timeout). OHOS known boundary (full mechanics in
-  /// tao's `ThemeReceipt` doc): receipt/completion pairing is by ARRIVAL
-  /// ORDER, not call identity — a bare completion (the native `set_theme` /
-  /// window-level setTheme path, which records a completion owning no
-  /// receipt) pops the queue-head receipt, and a lost completion (a stale
-  /// HAR that never notifies) leaves a receipt unmatched; an unmatched
-  /// receipt is reclaimed once it outlives tao's 10s TTL, an age threshold
-  /// rather than a guarantee that a stale head receipt is reclaimed before
-  /// the next completion pops it, so a cadence of calls 5–10s apart can
-  /// chain the mispairing. The 5s command-side timeout makes a starved
-  /// caller fall back to the legacy fire-and-forget semantics; the root fix
-  /// is a call-id on the setColorMode wire (issue
-  /// Eulogizethesun/tauri#264).
+  /// On OHOS the wry runtime routes the receipt to the tao event loop, which
+  /// submits the color-mode request through `AppControlClient::set_color_mode`.
+  /// The bridge client correlates the deferred ArkTS `setColorMode` tick with
+  /// the request id, so the receipt fires at most once with the real verdict:
+  /// `true` when the tick succeeded, `false` when it failed (the override has
+  /// already been rolled back to follow-system before the receipt fires) or
+  /// when no bridge client could be created (the override is rolled back and
+  /// the receipt fires `false` immediately before the call returns). The
+  /// receipt runs on the bridge executor task that received the correlated
+  /// completion (or on the calling thread for the synchronous rejection), not
+  /// on an event-loop drain. A dropped receipt (for example when the event
+  /// loop is closing and the message cannot be dispatched) drops the command
+  /// side's oneshot sender with it, so the awaiting receiver resolves
+  /// immediately on the dropped-channel arm instead of waiting out the
+  /// command-side timeout; only a receipt that stays alive without a verdict
+  /// keeps the caller waiting until that timeout. Full mechanics are in tao's
+  /// `ThemeReceipt` doc (issue Eulogizethesun/tauri#264).
   /// On every other platform the `RuntimeHandle` default implementation
   /// forwards to `set_theme` and fires the receipt immediately with `true`,
   /// which there only certifies acceptance: wry's desktop `set_theme` is a

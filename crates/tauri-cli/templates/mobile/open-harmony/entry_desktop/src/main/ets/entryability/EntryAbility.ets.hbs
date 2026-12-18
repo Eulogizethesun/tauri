@@ -9,7 +9,9 @@ import {
 // calls every listed factory's `create()` to read its id and validate it, so
 // every listed plugin package (including FaultInjection) must be installed and
 // resolvable; the list covers the former aggregate minus the plugins removed
-// upstream (GlobalShortcut, WebviewUrl, WebviewCookie) plus WebviewSync.
+// upstream (GlobalShortcut, WebviewUrl, WebviewCookie), minus the former
+// Audio, Navigation, Notification and SystemState factories (not registered
+// by this host), plus WebviewSync.
 import { AccessibilityPlugin } from '@ohos-rs/ability-plugin-accessibility'
 import { AccountPlugin } from '@ohos-rs/ability-plugin-account'
 import { AppControlPlugin } from '@ohos-rs/ability-plugin-app-control'
@@ -70,14 +72,13 @@ export default class EntryAbility extends NativeAbility {
   public independentWindowAbility: string = "WindowAbility"
   // Stored for handleNotificationAction to dispatch action-click events.
   private pluginManager: PluginManager | null = null;
-  // Process-level guard (multi-UIAbility, single-runtime invariant): the
-  // PluginManager and the STATIC_PLUGINS JS singletons belong to the process —
-  // a spawned UIAbility instance must not re-load them into a second manager,
-  // which would rewire their transport to the spawned instance's context.
-  // This module-level flag only stays true while the same ArkTS module runtime
-  // (and the N-API Env captured by `tauri_init_plugins`) is alive; a fresh
-  // runtime re-runs module initialization and re-runs `initTauriPlugins`.
-  private static pluginsInitialized: boolean = false;
+  // Per-session init: every EntryAbility session — including an Ability
+  // recreated in the same process, where this ArkTS module runtime and its
+  // N-API Env survive — runs `initTauriPlugins()` / `tauri_init_plugins` from
+  // `onCreate`. That call replaces the Rust-side plugin registry, main-thread
+  // Env, runtime OHOS env and run-command TSFN for the new session and binds
+  // the fresh `pluginManager` on this instance; `STATIC_PLUGINS` stays
+  // process-level because those plugin singletons carry no session binding.
   // ArkTS-side BridgePlugin factories. These match the Rust-declared plugin ids in the
   // native module's ApplicationLifecycle.bridgePlugins; BridgeHostRegistry.prepare installs
   // them into every module host for this Ability session. Separate from the Tauri JS-layer
@@ -119,10 +120,7 @@ export default class EntryAbility extends NativeAbility {
         console.warn('[Tauri] lifecycle barrier failed: ' + (e as Error).message);
       }
       console.info('[Tauri] ===== super.onCreate done =====');
-      if (!EntryAbility.pluginsInitialized) {
-        await this.initTauriPlugins();
-        EntryAbility.pluginsInitialized = true;
-      }
+      await this.initTauriPlugins();
       this.handleNotificationAction(want);
     })();
   }

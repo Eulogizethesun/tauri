@@ -1494,12 +1494,12 @@ impl<R: Runtime, M: Manager<R>> WebviewWindowBuilder<'_, R, M> {
   /// Sets the OHOS window kind for this window.
   ///
   /// - `UIAbility`: a window backed by its own UIAbility instance. The first one (windowId=0) reuses the
-  ///   existing container; subsequent ones start a new EntryAbility instance via
-  ///   `context.startAbility` (requires `launchType: "specified"` + AbilityStage
-  ///   `onAcceptWant` routing (tauri-window-N keys) in module.json5: the spawn
-  ///   want carries a unique `tauri_window_id`, which onAcceptWant maps to the
-  ///   `tauri-window-<id>` instance key so AMS starts a new instance; a bare
-  ///   want is routed to the main instance instead).
+  ///   existing container; subsequent ones are hosted by a fresh instance of the
+  ///   host's `independentWindowAbility` (the multiton `NativeWindowAbility`
+  ///   subclass `WindowAbility` declared in module.json5), started by
+  ///   openharmony-ability's window manager with the pending window id in the
+  ///   want. Without that declaration the request silently degrades to a
+  ///   sub-window.
   /// - `SubWindow`: Application sub-window created via `windowStage.createSubWindow`,
   ///   living inside this application's window tree (not the OS-wide floating
   ///   window type `WindowType.TYPE_FLOAT`).
