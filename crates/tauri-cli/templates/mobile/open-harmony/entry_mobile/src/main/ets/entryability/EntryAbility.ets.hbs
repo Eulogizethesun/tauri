@@ -70,10 +70,11 @@ export default class EntryAbility extends NativeAbility {
   // Per-session init: every EntryAbility session — including an Ability
   // recreated in the same process, where this ArkTS module runtime and its
   // N-API Env survive — runs `initTauriPlugins()` / `tauri_init_plugins` from
-  // `onCreate`. That call replaces the Rust-side plugin registry, main-thread
-  // Env, runtime OHOS env and run-command TSFN for the new session and binds
-  // the fresh `pluginManager` on this instance; `STATIC_PLUGINS` stays
-  // process-level because those plugin singletons carry no session binding.
+  // `onCreate`. That call re-publishes the Rust-side plugin manager,
+  // main-thread Env, runtime OHOS env and run-command TSFN from the
+  // process-level plugin list and binds the fresh `pluginManager` on this
+  // instance; `STATIC_PLUGINS` stays process-level because those plugin
+  // singletons carry no session binding.
   // ArkTS-side BridgePlugin factories. These match the Rust-declared plugin ids in the
   // native module's ApplicationLifecycle.bridgePlugins; BridgeHostRegistry.prepare installs
   // them into every module host for this Ability session. Separate from the Tauri JS-layer

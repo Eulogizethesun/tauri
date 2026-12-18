@@ -4487,4 +4487,88 @@ export default class EntryAbility extends NativeAbility {
     let content = lines.join("\n");
     assert!(content.contains("  LazyPlugin,"), "{content}");
   }
+
+  #[test]
+  fn ensure_current_entry_ability_template_accepts_current_templates() {
+    let desktop = include_str!(
+      "../../../templates/mobile/open-harmony/entry_desktop/src/main/ets/entryability/EntryAbility.ets.hbs"
+    );
+    let mobile = include_str!(
+      "../../../templates/mobile/open-harmony/entry_mobile/src/main/ets/entryability/EntryAbility.ets.hbs"
+    );
+    let window_ability = include_str!(
+      "../../../templates/mobile/open-harmony/entry_desktop/src/main/ets/windowability/WindowAbility.ets"
+    );
+    let module_json5 = include_str!(
+      "../../../templates/mobile/open-harmony/entry_desktop/src/main/module.json5"
+    );
+
+    assert!(ensure_current_entry_ability_template(Path::new("."), "entry_mobile", mobile).is_ok());
+
+    let project_dir = std::env::temp_dir().join(format!(
+      "tauri-cli-entry-template-ok-{}",
+      std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&project_dir);
+    let window_ability_path = project_dir
+      .join("entry_desktop/src/main/ets/windowability/WindowAbility.ets");
+    fs::create_dir_all(window_ability_path.parent().unwrap()).unwrap();
+    fs::write(&window_ability_path, window_ability).unwrap();
+    fs::write(
+      project_dir.join("entry_desktop/src/main/module.json5"),
+      module_json5,
+    )
+    .unwrap();
+    assert!(
+      ensure_current_entry_ability_template(&project_dir, "entry_desktop", desktop).is_ok()
+    );
+    let _ = fs::remove_dir_all(&project_dir);
+  }
+
+  #[test]
+  fn ensure_current_entry_ability_template_rejects_old_hosts() {
+    let old = "  async onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): Promise<void> {\n    await super.onCreate(want, launchParam);\n  }\n";
+    let err = ensure_current_entry_ability_template(Path::new("."), "entry_mobile", old)
+      .unwrap_err()
+      .to_string();
+    assert!(err.contains("synchronous onCreate lifecycle barrier"), "{err}");
+    assert!(err.contains("re-run `tauri ohos init`"), "{err}");
+
+    let missing_barrier =
+      "  onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {\n  }\n";
+    let err = ensure_current_entry_ability_template(Path::new("."), "entry_mobile", missing_barrier)
+      .unwrap_err()
+      .to_string();
+    assert!(err.contains("synchronous onCreate lifecycle barrier"), "{err}");
+
+    let poll_fallback = "  onCreate(want: Want): void {\n    // tauri-plugin-init-barrier\n    tauri_init_plugins();\n  }\n";
+    let err =
+      ensure_current_entry_ability_template(Path::new("."), "entry_mobile", poll_fallback)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("plugin-registry poll fallback"), "{err}");
+  }
+
+  #[test]
+  fn ensure_current_entry_ability_template_rejects_incomplete_desktop_host() {
+    let desktop = include_str!(
+      "../../../templates/mobile/open-harmony/entry_desktop/src/main/ets/entryability/EntryAbility.ets.hbs"
+    );
+    let project_dir = std::env::temp_dir().join(format!(
+      "tauri-cli-entry-template-missing-{}",
+      std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&project_dir);
+    fs::create_dir_all(&project_dir).unwrap();
+    let err = ensure_current_entry_ability_template(&project_dir, "entry_desktop", desktop)
+      .unwrap_err()
+      .to_string();
+    assert!(err.contains("windowability/WindowAbility.ets"), "{err}");
+    assert!(
+      err.contains("module.json5 WindowAbility (launchType multiton)"),
+      "{err}"
+    );
+    assert!(!err.contains("independentWindowAbility"), "{err}");
+    let _ = fs::remove_dir_all(&project_dir);
+  }
 }
