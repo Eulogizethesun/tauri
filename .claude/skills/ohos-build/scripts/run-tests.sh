@@ -54,11 +54,30 @@ echo ""
 # `ohos-rs-ability-<version>.har` that is not a `-plugin-` package.
 ABILITY_ROOT="$PROJECT_ROOT/../openharmony-ability"
 # Select the newest packed core HAR by version, mirroring the CLI's
-# `core_har_in` (`has_packed_har_version` rejects the `<version>` placeholder;
-# `sort_by_har_version` orders by parsed version, not mtime; `sort -V` matches
-# semver ordering for these names). There is no un-versioned fallback: `pnpm
-# run pack` never produces `dist/ohos-rs-ability.har` and the CLI rejects it.
-ABILITY_HAR="$(ls "$ABILITY_ROOT"/dist/ohos-rs-ability-*.har 2>/dev/null | grep -v -- '-plugin-' | grep -v '<' | sort -V | tail -1 || true)"
+# `core_har_in` (`has_packed_har_version` rejects the `<version>` placeholder
+# and an empty version; `sort_by_har_version` orders by semver, not mtime).
+# GNU `sort -V` alone ranks `1.0.0.har` below `1.0.0-beta.2.har`, so the script
+# sorts by zero-padded core numbers plus a prerelease key where a release is
+# represented by the `zzrelease` sentinel (ranks after `beta.N`/`rc.N`/etc.).
+# This is exact for the `x.y.z` / `x.y.z-beta.N` shapes `pnpm run pack`
+# produces; mixed or unusual prerelease identifiers (`alpha.beta`, build
+# metadata) are not given full semver precedence because this value only feeds
+# the freshness check below. There is no un-versioned fallback: `pnpm run pack`
+# never produces `dist/ohos-rs-ability.har` and the CLI rejects it.
+ABILITY_HAR="$(ls "$ABILITY_ROOT"/dist/ohos-rs-ability-*.har 2>/dev/null | grep -v -- '-plugin-' | grep -v '<' | grep -Ev '/ohos-rs-ability-\.har$' | awk '{
+    name = $0
+    sub(/^.*ohos-rs-ability-/, "", name)
+    sub(/\.har$/, "", name)
+    core = name
+    pre = ""
+    dash = index(name, "-")
+    if (dash > 0) {
+        core = substr(name, 1, dash - 1)
+        pre = substr(name, dash + 1)
+    }
+    split(core, nums, ".")
+    printf "%010d%010d%010d\t%s\t%s\n", nums[1], nums[2], nums[3], (pre == "" ? "zzrelease" : pre), $0
+  }' | sort -t "$(printf '\t')" -k1,1 -k2,2V | tail -1 | cut -f3 || true)"
 
 if [ -d "$ABILITY_ROOT" ]; then
     ABILITY_CHANGED=false

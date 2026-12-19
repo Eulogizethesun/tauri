@@ -1348,13 +1348,15 @@ pub fn update_entry_ability(
   Ok(())
 }
 
-/// Fails when a generated entry host predates openharmony-ability #145 and
-/// the tauri template changes that came with it: the synchronous
-/// `NativeAbility.onCreate` / `onWindowStageCreate` handshake (an old
-/// `await super.onCreate(...)` does not wait for session initialization), the
-/// plugin-registry poll fallback, and on desktop the `WindowAbility` host
-/// (`windowability/WindowAbility.ets`, its `module.json5` multiton entry and
-/// `independentWindowAbility` on `EntryAbility`; without them independent
+/// Fails when a generated entry host predates the current tauri OHOS
+/// template: the synchronous `NativeAbility.onCreate` /
+/// `onWindowStageCreate` handshake (an old `await super.onCreate(...)` does
+/// not wait for session initialization; pre-#145 hosts also lack the
+/// plugin-registry poll fallback), the per-session plugin initialization (the
+/// PR base template still guarded it with a process-level
+/// `pluginsInitialized` flag), and on desktop the `WindowAbility`
+/// host (`windowability/WindowAbility.ets`, its `module.json5` multiton entry
+/// and `independentWindowAbility` on `EntryAbility`; without them independent
 /// windows silently degrade to sub-windows). Rewriting those hosts line by
 /// line is unreliable, so fail with a clear regeneration hint instead of
 /// leaving a half-migrated project.
@@ -1378,6 +1380,9 @@ fn ensure_current_entry_ability_template(
   }
   if content.contains("tauri_init_plugins") && !content.contains("attempts < 12") {
     stale.push("plugin-registry poll fallback");
+  }
+  if content.contains("pluginsInitialized") {
+    stale.push("per-session plugin init (remove the process-level pluginsInitialized guard)");
   }
   if entry_module == "entry_desktop" {
     if !content.contains("independentWindowAbility") {
@@ -1951,13 +1956,6 @@ fn scan_code(text: &str, in_block: &mut bool, blank_strings: bool) -> String {
     }
   }
   out
-}
-
-/// Removes comments and blanks out string/template literal contents so
-/// identifier-shaped checks cannot match commented-out code or string data.
-fn code_shape(text: &str) -> String {
-  let mut in_block = false;
-  scan_code(text, &mut in_block, true)
 }
 
 /// Comment- and string-free code shapes for every line, carrying block-comment
@@ -4547,6 +4545,17 @@ export default class EntryAbility extends NativeAbility {
         .unwrap_err()
         .to_string();
     assert!(err.contains("plugin-registry poll fallback"), "{err}");
+
+    // A host generated from the pre-per-session template (commit 19a89568c):
+    // barriers and poll fallback are current, but the process-level
+    // `pluginsInitialized` guard would skip initialization for a new Ability
+    // session.
+    let per_session_old = "  private static pluginsInitialized: boolean = false;\n  onCreate(want: Want): void {\n    // tauri-plugin-init-barrier\n    while (plugins.length === 0 && attempts < 12) {\n    }\n    if (!EntryAbility.pluginsInitialized) {\n      tauri_init_plugins();\n      EntryAbility.pluginsInitialized = true;\n    }\n  }\n";
+    let err =
+      ensure_current_entry_ability_template(Path::new("."), "entry_mobile", per_session_old)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("per-session plugin init"), "{err}");
   }
 
   #[test]
