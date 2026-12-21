@@ -28,7 +28,7 @@ source "$SCRIPT_DIR/prerequisites.sh"
 
 OHOS_PROJECT="$PROJECT_ROOT/examples/api/src-tauri/gen/ohos"
 APP_JSON="$OHOS_PROJECT/AppScope/app.json5"
-BUNDLE_NAME=$(grep -o '"bundleName"[[:space:]]*:[[:space:]]*"[^"]*"' "$APP_JSON" | head -1 | sed 's/.*"bundleName"[[:space:]]*:[[:space:]]*"//;s/"//')
+BUNDLE_NAME=$(grep -m1 -o '"bundleName"[[:space:]]*:[[:space:]]*"[^"]*"' "$APP_JSON" | sed 's/.*"bundleName"[[:space:]]*:[[:space:]]*"//;s/"//')
 REPORT_DEVICE_PATH="/data/app/el2/100/base/$BUNDLE_NAME/cache/test-report.md"
 REPORT_LOCAL="$PROJECT_ROOT/examples/api/test-report.md"
 REPORT_LOCAL_WIN=$(echo "$REPORT_LOCAL" | sed 's|^/\(.\)/|\U\1:\\|; s|/|\\|g')
@@ -84,8 +84,11 @@ if [ -d "$ABILITY_ROOT" ]; then
     if [ ! -f "$ABILITY_HAR" ]; then
         ABILITY_CHANGED=true
     else
-        # Check if any source file is newer than the packed core HAR
-        NEWER=$(find "$ABILITY_ROOT/native_ability/src" "$ABILITY_ROOT/crates" "$ABILITY_ROOT/plugins" -newer "$ABILITY_HAR" -type f 2>/dev/null | head -1)
+        # Check if any source file is newer than the packed core HAR.
+        # `-print -quit` stops find at the first match itself (no `| head -1`,
+        # whose SIGPIPE would trip `pipefail`); `|| true` keeps a missing
+        # source directory (find exits non-zero) from aborting the script.
+        NEWER=$(find "$ABILITY_ROOT/native_ability/src" "$ABILITY_ROOT/crates" "$ABILITY_ROOT/plugins" -newer "$ABILITY_HAR" -type f -print -quit 2>/dev/null || true)
         if [ -n "$NEWER" ]; then
             ABILITY_CHANGED=true
         fi
@@ -150,8 +153,19 @@ echo "    Uninstalling old bundle ($BUNDLE_NAME)..."
 "${HDC_T[@]}" shell bm uninstall -n "$BUNDLE_NAME" 2>&1 | tr -d '\r' || true
 
 echo "    Installing HAP..."
-INSTALL_OUT=$("${HDC_T[@]}" install "$SIGNED_HAP_WIN" 2>&1 | tr -d '\r')
+# `set +e` around the capture: `pipefail` would otherwise abort on a non-zero
+# hdc exit before the false-success diagnostics below can run.
+set +e
+INSTALL_RAW=$("${HDC_T[@]}" install "$SIGNED_HAP_WIN" 2>&1)
+INSTALL_RC=$?
+set -e
+INSTALL_OUT=$(printf '%s\n' "$INSTALL_RAW" | tr -d '\r' || true)
 echo "$INSTALL_OUT"
+if [ "$INSTALL_RC" -ne 0 ]; then
+    echo "ERROR: hdc install exited with code $INSTALL_RC."
+    echo "常见原因: 设备未连接 / 签名不匹配 / 空间不足 / bundleName 冲突 / 权限降级。"
+    exit 1
+fi
 # false-success 检测：hdc install 返回 0 但实际失败（msg 含 error/failed/false）
 if echo "$INSTALL_OUT" | grep -qiE 'error|failed|false|install.*fail|not enough|signature'; then
     echo "ERROR: hdc install failed (false-success: exit 0 but msg indicates failure)."
@@ -168,8 +182,16 @@ echo ""
 echo ">>> Step 4: aa start (launch EntryAbility)..."
 # 启动前清掉设备旧报告——防陈旧 footer 让 Step 5 轮询误判"套件已跑完"
 "${HDC_T[@]}" shell "rm -f $REPORT_DEVICE_PATH" 2>&1 | tr -d '\r' || true
-START_OUT=$("${HDC_T[@]}" shell aa start -b "$BUNDLE_NAME" -a EntryAbility 2>&1 | tr -d '\r')
+set +e
+START_RAW=$("${HDC_T[@]}" shell aa start -b "$BUNDLE_NAME" -a EntryAbility 2>&1)
+START_RC=$?
+set -e
+START_OUT=$(printf '%s\n' "$START_RAW" | tr -d '\r' || true)
 echo "$START_OUT"
+if [ "$START_RC" -ne 0 ]; then
+    echo "ERROR: aa start exited with code $START_RC."
+    exit 1
+fi
 if echo "$START_OUT" | grep -qiE 'error|fail|not.*found'; then
     echo "ERROR: aa start failed."
     exit 1
@@ -199,14 +221,23 @@ fi
 echo ""
 echo ">>> Step 6: Pulling test report..."
 rm -f "$REPORT_LOCAL"
+# `set +e` around the pull: `pipefail` would otherwise abort on a non-zero
+# cmd.exe/hdc exit before the "Failed to pull test report" diagnostics below.
+# hdc can also exit 0 after printing `[Fail]`, so the file check stays the
+# real success criterion.
+set +e
 if [ -n "$DEVICE_SN" ]; then
-    MSYS_NO_PATHCONV=1 cmd.exe /c "hdc -t $DEVICE_SN file recv $REPORT_DEVICE_PATH $REPORT_LOCAL_WIN" 2>&1 | tr -d '\r'
+    PULL_RAW=$(MSYS_NO_PATHCONV=1 cmd.exe /c "hdc -t $DEVICE_SN file recv $REPORT_DEVICE_PATH $REPORT_LOCAL_WIN" 2>&1)
+    PULL_RC=$?
 else
-    MSYS_NO_PATHCONV=1 cmd.exe /c "hdc file recv $REPORT_DEVICE_PATH $REPORT_LOCAL_WIN" 2>&1 | tr -d '\r'
+    PULL_RAW=$(MSYS_NO_PATHCONV=1 cmd.exe /c "hdc file recv $REPORT_DEVICE_PATH $REPORT_LOCAL_WIN" 2>&1)
+    PULL_RC=$?
 fi
+set -e
+printf '%s\n' "$PULL_RAW" | tr -d '\r' || true
 
 if [ ! -f "$REPORT_LOCAL" ]; then
-    echo "ERROR: Failed to pull test report from device."
+    echo "ERROR: Failed to pull test report from device (hdc file recv exit code $PULL_RC)."
     echo "Expected at: $REPORT_DEVICE_PATH"
     echo ""
     echo "Try increasing WAIT_SECONDS (current: $WAIT_SECONDS)"
@@ -221,7 +252,7 @@ fi
 # prefix of `git diff` — after the batch is committed, a report can be matched
 # to its commit by re-running `git diff <prev-head> <commit> | sha256sum`.
 PROV_HEAD=$(git -C "$PROJECT_ROOT" rev-parse --short=9 HEAD 2>/dev/null || echo unknown)
-PROV_DIRTY=$(git -C "$PROJECT_ROOT" status --porcelain 2>/dev/null | grep -cv '^??' || echo 0)
+PROV_DIRTY=$(git -C "$PROJECT_ROOT" status --porcelain 2>/dev/null | grep -cv '^??' || true)
 PROV_DIFF=$(git -C "$PROJECT_ROOT" diff 2>/dev/null | sha256sum | cut -c1-16)
 {
     echo ""

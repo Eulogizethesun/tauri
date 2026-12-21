@@ -90,23 +90,34 @@ impl ExitRequestApi {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** an `ExitRequested` event with `code: None` is
-  ///   preventable only through the 2-in-1/tablet Ability pre-termination
-  ///   probe (`UIAbility.onPrepareToTerminate` on API 12-14,
-  ///   `UIAbility.onPrepareToTerminateAsync` on API 15+), which requires the
-  ///   app to declare `ohos.permission.PREPARE_APP_TERMINATE` (normal,
-  ///   system_grant; already included in the tauri-cli open-harmony template)
-  ///   in its entry `module.json5` -- older projects or custom `module.json5`
-  ///   files need to add it. The system invokes it for Ability pre-termination
-  ///   (such as Dock/system close on API 15+, or Ability close on API 12-14);
-  ///   when the permission is missing or the device form factor is not
-  ///   supported, the system skips the callback entirely, so the exit proceeds
-  ///   and `prevent_exit` is never invoked for it. On API 15+ title-bar
-  ///   close-button clicks route through per-window `windowWillClose` instead
-  ///   (`WindowEvent::CloseRequested`), not this probe. The last-window teardown
-  ///   path also emits `code: None`, but by then the system has already
-  ///   committed to destroying the UIAbility window stage -- calling
-  ///   `prevent_exit` there cannot keep the app alive.
+  /// - **OpenHarmony:** `ExitRequested` with `code: None` is dispatched from
+  ///   three paths, two of which are preventable:
+  ///   - the 2-in-1/tablet Ability pre-termination probe
+  ///     (`UIAbility.onPrepareToTerminate` on API 12-14,
+  ///     `UIAbility.onPrepareToTerminateAsync` on API 15+), which requires the
+  ///     app to declare `ohos.permission.PREPARE_APP_TERMINATE` (normal,
+  ///     system_grant; already included in the tauri-cli open-harmony template)
+  ///     in its entry `module.json5` -- older projects or custom `module.json5`
+  ///     files need to add it. The system invokes it for Ability pre-termination
+  ///     (such as Dock/system close on API 15+, or Ability close on API 12-14);
+  ///     when the permission is missing or the device form factor is not
+  ///     supported, the system skips the callback entirely, so the exit proceeds
+  ///     and `prevent_exit` is never invoked for it. Calling `prevent_exit` here
+  ///     cancels the termination;
+  ///   - the main-window (UIAbility root) close gate: a close request that
+  ///     reaches the runtime through the window close interceptor. On API 15+
+  ///     title-bar close-button clicks route through per-window
+  ///     `windowWillClose` instead of the probe; on API 12-14 the ability's
+  ///     pre-termination callback hands the request to the same close
+  ///     interceptors after the probe accepted the exit. Calling `prevent_exit`
+  ///     here cancels the close and keeps the window and the runtime's window
+  ///     accounting alive;
+  ///   - the all-windows-closed path after a sub-window's destruction has been
+  ///     confirmed. By then that window is already gone, so `prevent_exit` only
+  ///     skips the process exit request, not the completed teardown.
+  ///   The `LoopDestroyed` fallback (when no `ExitRequested` was sent yet) runs
+  ///   after the system has begun teardown; calling `prevent_exit` there cannot
+  ///   stop it.
   pub fn prevent_exit(&self) {
     if self.code != Some(RESTART_EXIT_CODE) {
       self.tx.send(ExitRequestedEventAction::Prevent).unwrap();
@@ -222,11 +233,12 @@ pub enum RunEvent {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** `code: None` events come from the 2-in-1/tablet
-  ///   Ability pre-termination probe -- the only preventable source, requiring
-  ///   `ohos.permission.PREPARE_APP_TERMINATE` -- and from last-window
-  ///   teardown, which is not preventable because the window stage
-  ///   destruction is already committed -- see
+  /// - **OpenHarmony:** `code: None` events come from the Ability
+  ///   pre-termination probe (requires `ohos.permission.PREPARE_APP_TERMINATE`),
+  ///   the main-window close gate, and the all-windows-closed path after a
+  ///   sub-window's destruction; the probe and the main-window close gate are
+  ///   preventable, while the all-windows-closed path and the `LoopDestroyed`
+  ///   fallback run after teardown has already happened -- see
   ///   [`ExitRequestApi::prevent_exit`] for details.
   #[non_exhaustive]
   ExitRequested {

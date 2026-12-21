@@ -8,8 +8,8 @@ wry 的 `with_hotkeys_zoom(bool)` / `WebViewAttributes.zoom_hotkeys_enabled` 在
 
 ## What Changes
 
-- **wry**：`new_inner` 解构 `zoom_hotkeys_enabled`（约 1374 行），以字段赋值 `create_req.zoom_hotkeys = Some(zoom_hotkeys_enabled)`（约 1902 行）转发；wry 侧构建入口 `WebViewBuilder::with_hotkeys_zoom`（`src/lib.rs`）只写入 `WebViewAttributes`，OHOS 平台实现无平台专属构建方法
-- **openharmony-ability (Rust)**：`WebviewCreateRequest`（`crates/plugin-webview/src/lib.rs`）加 `zoom_hotkeys: Option<bool>`（原设计类型名 `WebViewInitData`）；`WebViewAttributes.zoom_hotkeys_enabled` 字段 + `with_hotkeys_zoom(...)` setter（wry）转发
+- **wry**：`new_inner` 解构 `zoom_hotkeys_enabled`（1849 行），以字段赋值 `create_req.zoom_hotkeys = Some(zoom_hotkeys_enabled)`（2400 行）转发；wry 侧构建入口 `WebViewBuilder::with_hotkeys_zoom`（`src/lib.rs`）只写入 `WebViewAttributes`，OHOS 平台实现无平台专属构建方法
+- **openharmony-ability (Rust)**：`WebviewCreateRequest`（`crates/plugin-webview/src/contracts.rs:140,178`）加 `zoom_hotkeys: Option<bool>`（原设计类型名 `WebViewInitData`）；`WebViewAttributes.zoom_hotkeys_enabled` 字段 + `with_hotkeys_zoom(...)` setter（wry）转发
 - **openharmony-ability (ArkTS)**（按 #63 现行位置）：`WebviewCreatePayload` 加 `zoomHotkeys?: boolean | null`（`WebviewContracts.ets:140-163`）；`WebviewWindowBinding.ets` 以 `resolveShortcutPolicy(clipboard, zoomHotkeys)`（缺省 `?? true`）按 controller 条目保存策略并在 priority-50 `onKeyPreIme` 拦截器里按 `matchesZoomKey` 消费 flag=false 的 Ctrl+缩放键，`onWindowEvent` 在 `WINDOW_INACTIVE`/`WINDOW_HIDDEN`/`WINDOW_ACTIVE` 调用 `KeySynthesisSession.resetModifiersAndPressedKeys()`（清 `pressedKeys` 与修饰键、保留 `dispatchedKeys`）；`WebviewKeySynthesis.ets` 的 `KeySynthesisSession` 由每个 `WebviewWindowBinding` 持有；`plugins/webview/src/main/ets/WebviewBuilder.ets:870` 在 `deviceInfo.sdkApiVersion >= 22` 分支固定 `.zoomControlAccess(false)`；`accelerator_matcher.ets` 的 `matchesZoomShortcut` 与 `MenuPlugin.ets:123-129` 的 `editTarget.isZoomAllowed?.()` 在菜单匹配前处理（flag=true 放行、flag=false 消费，2026-12-15 菜单放行分支；与下方协调「方案 B」不是同一事物），菜单同组合键加速器不抢占
 
 ## Capabilities
