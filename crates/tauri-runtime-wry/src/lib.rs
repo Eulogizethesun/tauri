@@ -5368,14 +5368,15 @@ fn handle_event_loop<T: UserEvent>(
 
     // 2in1/tablet Ability pre-termination probe (UIAbility.onPrepareToTerminate
     // / onPrepareToTerminateAsync → tao Event::PrepareToTerminate, issue
-    // Eulogizethesun/tauri#103): the only
-    // point where a system-initiated close is still cancellable. Run the
-    // ExitRequested dispatch BEFORE any teardown — prevent_exit() here
-    // genuinely keeps the app alive (the ArkTS caller cancels the
-    // termination), unlike the LoopDestroyed path above where teardown is
-    // already unstoppable. When not prevented, mark ExitRequested as sent so
-    // the teardown paths (window-close / LoopDestroyed) dedup against this
-    // probe and only RunEvent::Exit still fires from them.
+    // Eulogizethesun/tauri#103): one of the two points where a
+    // system-initiated close is still cancellable (the other is the main-window
+    // close gate below, for window-level close requests that reach the runtime
+    // through the close interceptor). Run the ExitRequested dispatch BEFORE any
+    // teardown — prevent_exit() here genuinely keeps the app alive (the ArkTS
+    // caller cancels the termination), unlike the LoopDestroyed path above
+    // where teardown is already unstoppable. When not prevented, mark
+    // ExitRequested as sent so the teardown paths (window-close / LoopDestroyed)
+    // dedup against this probe and only RunEvent::Exit still fires from them.
     #[cfg(target_env = "ohos")]
     Event::PrepareToTerminate { answer } => {
       if !exit_state.0.load(Ordering::SeqCst) {

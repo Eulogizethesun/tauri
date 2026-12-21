@@ -46,9 +46,9 @@ OHOS 桌面端缩放有两路：
 ### Phase 2: Rust flag 转发（最终实现）
 - **目标**：`InnerWebView::new_inner` 显式解构 `zoom_hotkeys_enabled`，以字段赋值 `create_req.zoom_hotkeys = Some(zoom_hotkeys_enabled)` 写入 `WebviewCreateRequest`，经 NAPI 到达 ArkTS `WebviewCreatePayload.zoomHotkeys`；wry 侧构建入口 `WebViewBuilder::with_hotkeys_zoom` 只把值写进 `WebViewAttributes`，OHOS 平台实现无平台专属构建方法。
 - **文件列表**：
-  - `wry/src/ohos/mod.rs`（解构 `zoom_hotkeys_enabled` 约 1374 行；字段赋值约 1902 行）
+  - `wry/src/ohos/mod.rs`（`new_inner` 解构 `zoom_hotkeys_enabled` 在 1849 行；字段赋值 `create_req.zoom_hotkeys = Some(zoom_hotkeys_enabled)` 在 2400 行）
   - `tauri/crates/tauri-runtime-wry/src/lib.rs`（创建 webview 时 `.with_hotkeys_zoom(webview_attributes.zoom_hotkeys_enabled)`）
-  - `openharmony-ability/crates/plugin-webview/src/lib.rs`（`WebviewCreateRequest.zoom_hotkeys: Option<bool>`）
+  - `openharmony-ability/crates/plugin-webview/src/contracts.rs`（`WebviewCreateRequest` 在 140 行，`zoom_hotkeys: Option<bool>` 在 178 行）
   - `openharmony-ability/plugins/webview/src/main/ets/WebviewContracts.ets:140-163`（`WebviewCreatePayload.zoomHotkeys`）
   - `openharmony-ability/plugins/webview/src/main/ets/WebviewWindowBinding.ets`（按 controller 条目的 `entryPolicies` 存储，`resolveShortcutPolicy` 缺省 `?? true`）
 - **依赖**：Phase 1 的 `WebviewCreatePayload.zoomHotkeys` 字段定义
