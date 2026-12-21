@@ -7,7 +7,7 @@
 - [x] 1.2 新增 `pub fn with_hotkeys_zoom(self, zoom: bool)` setter
 - [x] 1.3 `WebviewCreateRequest`（`crates/plugin-webview/src/contracts.rs:140,178`）加 `pub zoom_hotkeys: Option<bool>`（原设计类型名 `WebViewInitData`；`ability/type.ets` 的同名接口仍保留 `zoomHotkeysEnabled` 字段，create 路径使用 `WebviewCreateRequest`）
 - [x] 1.4 tauri-runtime-wry 创建 webview 时透传 `.with_hotkeys_zoom(webview_attributes.zoom_hotkeys_enabled)`（`crates/tauri-runtime-wry/src/lib.rs` 的 webview create 路径）到 `WebViewAttributes`
-- [x] 1.5 `wry/src/ohos/mod.rs` `new_inner` 解构 `zoom_hotkeys_enabled`（1849 行），并以字段赋值 `create_req.zoom_hotkeys = Some(zoom_hotkeys_enabled)`（2400 行）转发；wry 侧该字段的构建入口 `WebViewBuilder::with_hotkeys_zoom`（`src/lib.rs`）只写入 `WebViewAttributes`，OHOS 平台实现无平台专属构建方法
+- [x] 1.5 `wry/src/ohos/mod.rs` `new_inner` 解构 `zoom_hotkeys_enabled`（1854 行），并以字段赋值 `create_req.zoom_hotkeys = Some(zoom_hotkeys_enabled)`（2405 行）转发；wry 侧该字段的构建入口 `WebViewBuilder::with_hotkeys_zoom`（`src/lib.rs`）只写入 `WebViewAttributes`，OHOS 平台实现无平台专属构建方法
 
 ## 2. ETS onKeyPreIme 拦截
 - [x] 2.1 `WebviewCreatePayload` 加 `zoomHotkeys?: boolean | null`（验证时在 `plugins/webview/src/main/ets/WebviewPlugin.ets`；#63 现行位置 `WebviewContracts.ets:140-163`）
