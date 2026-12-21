@@ -91,19 +91,19 @@ impl ExitRequestApi {
   /// ## Platform-specific
   ///
   /// - **OpenHarmony:** an `ExitRequested` event with `code: None` is
-  ///   preventable only through the PC/2-in-1 pre-close probe
-  ///   (`UIAbility.onPrepareToTerminateAsync`), which requires the app to
-  ///   declare `ohos.permission.PREPARE_APP_TERMINATE` (normal, system_grant;
-  ///   already included in the tauri-cli open-harmony template) in its entry
-  ///   `module.json5` -- older projects or custom `module.json5` files need to
-  ///   add it. The probe is an API 15+ (HarmonyOS 5.0.3+) interface: on
-  ///   older systems the framework has no such callback, so it is never
-  ///   invoked and the exit proceeds silently with no interception chance.
-  ///   On API 15-18 it only executes on PC and 2-in-1 devices (Tablet is
-  ///   additionally covered from API 19); when the permission is missing or
-  ///   the device form factor is not supported, the system skips the
-  ///   callback entirely, so the exit proceeds and `prevent_exit` is never
-  ///   invoked for it. The last-window teardown
+  ///   preventable only through the 2-in-1/tablet Ability pre-termination
+  ///   probe (`UIAbility.onPrepareToTerminate` on API 12-14,
+  ///   `UIAbility.onPrepareToTerminateAsync` on API 15+), which requires the
+  ///   app to declare `ohos.permission.PREPARE_APP_TERMINATE` (normal,
+  ///   system_grant; already included in the tauri-cli open-harmony template)
+  ///   in its entry `module.json5` -- older projects or custom `module.json5`
+  ///   files need to add it. The system invokes it for Ability pre-termination
+  ///   (such as Dock/system close on API 15+, or Ability close on API 12-14);
+  ///   when the permission is missing or the device form factor is not
+  ///   supported, the system skips the callback entirely, so the exit proceeds
+  ///   and `prevent_exit` is never invoked for it. On API 15+ title-bar
+  ///   close-button clicks route through per-window `windowWillClose` instead
+  ///   (`WindowEvent::CloseRequested`), not this probe. The last-window teardown
   ///   path also emits `code: None`, but by then the system has already
   ///   committed to destroying the UIAbility window stage -- calling
   ///   `prevent_exit` there cannot keep the app alive.
@@ -222,8 +222,8 @@ pub enum RunEvent {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** `code: None` events come from the PC/2-in-1
-  ///   pre-close probe -- the only preventable source, requiring
+  /// - **OpenHarmony:** `code: None` events come from the 2-in-1/tablet
+  ///   Ability pre-termination probe -- the only preventable source, requiring
   ///   `ohos.permission.PREPARE_APP_TERMINATE` -- and from last-window
   ///   teardown, which is not preventable because the window stage
   ///   destruction is already committed -- see

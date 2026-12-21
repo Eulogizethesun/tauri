@@ -5366,8 +5366,9 @@ fn handle_event_loop<T: UserEvent>(
       callback(RunEvent::Exit);
     }
 
-    // PC/2in1 pre-close probe (UIAbility.onPrepareToTerminateAsync → tao
-    // Event::PrepareToTerminate, issue Eulogizethesun/tauri#103): the only
+    // 2in1/tablet Ability pre-termination probe (UIAbility.onPrepareToTerminate
+    // / onPrepareToTerminateAsync → tao Event::PrepareToTerminate, issue
+    // Eulogizethesun/tauri#103): the only
     // point where a system-initiated close is still cancellable. Run the
     // ExitRequested dispatch BEFORE any teardown — prevent_exit() here
     // genuinely keeps the app alive (the ArkTS caller cancels the
