@@ -105,13 +105,15 @@ impl ExitRequestApi {
   ///     and `prevent_exit` is never invoked for it. Calling `prevent_exit` here
   ///     cancels the termination;
   ///   - the main-window (UIAbility root) close gate: a close request that
-  ///     reaches the runtime through the window close interceptor. On API 15+
-  ///     title-bar close-button clicks route through per-window
-  ///     `windowWillClose` instead of the probe; on API 12-14 the ability's
-  ///     pre-termination callback hands the request to the same close
-  ///     interceptors after the probe accepted the exit. Calling `prevent_exit`
-  ///     here cancels the close and keeps the window and the runtime's window
-  ///     accounting alive;
+  ///     reaches the runtime through the window close interceptor while no exit
+  ///     is in flight. On API 15+ title-bar close-button clicks route through
+  ///     per-window `windowWillClose` instead of the probe, so the gate's
+  ///     `ExitRequested` is the veto point. Calling `prevent_exit` here cancels
+  ///     the close and keeps the window and the runtime's window accounting
+  ///     alive. After the probe accepted the exit (API 12-14 and API 15+
+  ///     system termination), the ability hands the request to the same close
+  ///     interceptors, but the exit is already in flight, so the gate completes
+  ///     the teardown without dispatching `ExitRequested` again;
   ///   - the all-windows-closed path after a sub-window's destruction has been
   ///     confirmed. By then that window is already gone, so `prevent_exit` only
   ///     skips the process exit request, not the completed teardown.
@@ -236,9 +238,11 @@ pub enum RunEvent {
   /// - **OpenHarmony:** `code: None` events come from the Ability
   ///   pre-termination probe (requires `ohos.permission.PREPARE_APP_TERMINATE`),
   ///   the main-window close gate, and the all-windows-closed path after a
-  ///   sub-window's destruction; the probe and the main-window close gate are
-  ///   preventable, while the all-windows-closed path and the `LoopDestroyed`
-  ///   fallback run after teardown has already happened -- see
+  ///   sub-window's destruction. The probe and the main-window close gate are
+  ///   preventable (they cancel the close); the all-windows-closed path runs
+  ///   after that window's teardown, so `prevent_exit` there only skips the
+  ///   process exit; the `LoopDestroyed` fallback runs after the system has
+  ///   begun teardown and cannot be stopped -- see
   ///   [`ExitRequestApi::prevent_exit`] for details.
   #[non_exhaustive]
   ExitRequested {
