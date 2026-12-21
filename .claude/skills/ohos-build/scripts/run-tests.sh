@@ -28,7 +28,13 @@ source "$SCRIPT_DIR/prerequisites.sh"
 
 OHOS_PROJECT="$PROJECT_ROOT/examples/api/src-tauri/gen/ohos"
 APP_JSON="$OHOS_PROJECT/AppScope/app.json5"
-BUNDLE_NAME=$(grep -m1 -o '"bundleName"[[:space:]]*:[[:space:]]*"[^"]*"' "$APP_JSON" | sed 's/.*"bundleName"[[:space:]]*:[[:space:]]*"//;s/"//')
+# `|| true` keeps a missing file / no match from aborting silently under
+# `set -e` + `pipefail`; report the failure explicitly instead.
+BUNDLE_NAME=$(grep -m1 -o '"bundleName"[[:space:]]*:[[:space:]]*"[^"]*"' "$APP_JSON" | sed 's/.*"bundleName"[[:space:]]*:[[:space:]]*"//;s/"//' || true)
+if [ -z "$BUNDLE_NAME" ]; then
+    echo "ERROR: could not read bundleName from $APP_JSON" >&2
+    exit 1
+fi
 REPORT_DEVICE_PATH="/data/app/el2/100/base/$BUNDLE_NAME/cache/test-report.md"
 REPORT_LOCAL="$PROJECT_ROOT/examples/api/test-report.md"
 REPORT_LOCAL_WIN=$(echo "$REPORT_LOCAL" | sed 's|^/\(.\)/|\U\1:\\|; s|/|\\|g')
