@@ -12,10 +12,10 @@ description: 将 openharmony-ability HAR 包发布到 OHPM 三方库中心仓。
 ## 发布模型（先读）
 
 - **双分支模型**：全部 10 个仓都有 `ohdev`（工作区开发态，path/`file:` 依赖）和 `ohdev-git`（外部分发态，git 依赖 + OHPM 注册表依赖）两条分支族。**发布产物的消费者是 `ohdev-git` 分支族**——发布上架后要做一轮 ohdev-git 同步（见 Step 5）。
-- **包定位**：`@ylong-rs/ohrs-ability` 是上游 richerfu `@ohos-rs/ability` 的团队替代品，且是**聚合全家桶**——上游按"基座 + 独立插件包"分发，我们把基座 + 16 个 bridge 插件聚合成一个自包含 HAR，整体替换上游家族。
-- **权威源**：`openharmony-ability/native_ability/`（版本号、README、CHANGELOG 在这里改；**LICENSE 真文本在仓根**——`native_ability/LICENSE*` 是 `../` symlink，Windows 检出是坏引用，发布流程绕过它直接取仓根）。`package/` 是 `pack.bat` 的生成镜像，不是源。
-- **发布身份与发布文件都只存在于生成物上，源头零修改**：源码 manifest 保留上游身份 `@ohos-rs/ability`（本地 `file:` 消费按这个名字匹配）。本 skill 的 `scripts/pack-publish.ps1` 对 openharmony-ability 生成出来的 `package/` 副本补齐 OHPM 必需文件并盖发布身份（包名 + repository + README 引用），打包完成后把 `package/` 还原成 `pack.bat` 的原始产物——整个流程不产生任何源码修改。脚本承载的是发布身份策略（`@ylong-rs/ohrs-ability` / Eulogizethesun），属于发布流程而非代码仓，所以住在 skill 里；openharmony-ability 因此保持**零改动**。
-- **两个产物**：`ability.har` = 开发 HAR（源身份，供 `file:` 依赖消费）；`ohrs-ability-<version>.har` = 发布 HAR（盖过身份，只有它能 `ohpm publish`）。
+- **包定位**：`@ylong-rs/ohrs-ability` 是上游 richerfu `@ohos-rs/ability` 的团队替代品，且是**聚合全家桶**——上游按"基座 + 独立插件包"分发，我们把基座 + 20 个插件（21 个 bridge 插件工厂，webview 含同步变体）聚合成一个自包含 HAR，整体替换上游家族。
+- **权威源**：`openharmony-ability/native_ability/`（核心包，版本号、README、CHANGELOG 在这里改；**LICENSE 真文本在仓根**——`native_ability/LICENSE*` 是 `../` symlink，Windows 检出是坏引用，打包脚本绕过它直接取仓根）与 `plugins/*`（20 个插件源码）。`package/` 是 `scripts/pack-aggregate.mjs`（由 `pack.bat` / `npm run pack` 调用）的生成镜像，不是源。
+- **发布身份与发布文件只存在于生成物上，源头零修改**：源码 manifest 保留上游身份 `@ohos-rs/ability`（工作区开发态按这个名字匹配）。`scripts/pack-aggregate.mjs` 对生成出来的 `package/` 副本盖发布身份（包名 + repository + README 引用）并从仓根补齐 LICENSE、module.json5 与资源，整个流程不产生任何源码修改。
+- **两个产物**：`ability.har` = 单个聚合 HAR（已是 `@ylong-rs/ohrs-ability` 发布身份，供本地消费与打包）；`ohrs-ability-<version>.har` = 同一 `ability.har` 的带版本号副本，只有它拿去 `ohpm publish`。
 
 ## 状态追踪
 
@@ -108,11 +108,11 @@ $OHPM config list
 
 ### Step 2: 发布信息确认（版本 / CHANGELOG / 组织）
 
-> 权威源在 `native_ability/`，所有确认都在源头上做；发布身份（包名/仓库地址）不用确认——由 `pack-publish.bat` 固定盖为 `@ylong-rs/ohrs-ability` / `Eulogizethesun/openharmony-ability`。
+> 权威源在 `native_ability/` 与 `plugins/`，所有确认都在源头上做；发布身份（包名/仓库地址）不用确认——由 `scripts/pack-aggregate.mjs` 在生成物上固定盖为 `@ylong-rs/ohrs-ability` / `Eulogizethesun/openharmony-ability`。
 
 #### 2a. 确认版本号
 
-`native_ability/oh-package.json5` 的 `version` 是唯一权威。当前为 `1.0.0-beta.1`（对应重构后的聚合架构，`native_ability/CHANGELOG.md` 已有该版本条目）。
+`native_ability/oh-package.json5` 的 `version` 是唯一权威（当前 `1.0.0-beta.11`，以源文件为准；`native_ability/CHANGELOG.md` 同步维护该版本条目）。
 
 **版本号规则**：
 - 正式版：`1.0.0`、`1.1.0`、`2.0.0`
@@ -133,7 +133,7 @@ $OHPM config list
 
 #### 2d. 必需文件自检
 
-OHPM 发布**必须**在 HAR 根目录（即 `package/`）包含 4 个文件，另带双许可证文本与 module 描述。这些文件**开发流程（`pack.bat`）不产出**，由 `pack-publish.ps1` 在发布时自动补齐到生成物上，正常无需手工准备：
+OHPM 发布**必须**在 HAR 根目录（即 `package/`）包含 4 个文件，另带双许可证文本与 module 描述。这些文件全部由 `pack.bat` / `scripts/pack-aggregate.mjs` 在生成 `package/` 时自动产出，`pack-publish.ps1` 负责校验并复制版本化产物，正常无需手工准备：
 
 | 文件 | 发布时取自 |
 |------|------|
@@ -169,12 +169,10 @@ wc -c LICENSE LICENSE-APACHE LICENSE-MIT
 powershell -NoProfile -ExecutionPolicy Bypass -File "D:\\PF\\projects\\codehub\\tauri_code\\tauri\\.claude\\skills\\tauri-ohos-publish\\scripts\\pack-publish.ps1" "D:\\PF\\projects\\codehub\\tauri_code\\openharmony-ability"
 ```
 
-`pack-publish.ps1`（内部先跑完整 `pack.bat`，再在生成物上补文件 + 盖身份）完成：
-1. 跑原生 `pack.bat`（**该脚本与 `native_ability/` 均零改动**）：重建 `package/` 镜像（含 16 个 bridge 插件聚合、barrel 导出）+ 开发 HAR `ability.har`（源身份，`file:` 消费用）
-2. 向生成物补齐 OHPM 必需文件（README/CHANGELOG/module.json5 来自 `native_ability/`，LICENSE×3 来自仓根）
-3. 对**生成的** `package/oh-package.json5` 盖 `@ylong-rs/ohrs-ability` + `Eulogizethesun` 仓库地址，对 `package/README.md` 改写包名引用（`@ohos-rs/ability-plugin-*` 引用保持不动）
-4. 打出发布 HAR `ohrs-ability-<version>.har`
-5. 删除补的文件、还原 `package/` 为 `pack.bat` 原始产物（装配/盖章/打包全程包在 try/finally 里，中途失败也会还原）——**源码零修改，无任何还原操作**
+`pack-publish.ps1`（内部先跑 `pack.bat` 产出聚合树，再校验并复制带版本号的发布 HAR）完成：
+1. 跑 `pack.bat`（调用 `scripts/pack-aggregate.mjs`，**源码零改动**）：重建 `package/` 镜像——核心元数据/ets/resources/module.json5 + 20 个插件聚合（barrel 导出 + `allBridgePlugins` 21 个工厂）——并直接盖好 `@ylong-rs/ohrs-ability` + `Eulogizethesun` 仓库地址、改写 README 包名引用（`@ohos-rs/ability-plugin-*` 保持不动）、从仓根补齐 LICENSE×3，再经自包含检查后打出 `ability.har`
+2. 校验生成物：manifest 身份/版本、README 包名、必需文件、LICENSE 大小
+3. 复制 `ability.har` 为带版本号的发布 HAR `ohrs-ability-<version>.har`
 
 #### 3b. 验证发布 HAR
 
@@ -195,12 +193,13 @@ grep -E '"name"|"repository"|"version"' package/oh-package.json5
 grep -c "@ylong-rs/ohrs-ability" package/README.md   # 应 >0（标题/安装命令/import 均已盖名）
 grep -n "@ohos-rs/ability" package/README.md | grep -v "ability-plugin"   # 应无输出（-plugin-* 引用是刻意保留的，先排除）
 
-# ④ 16 插件聚合完整 + 关键功能代码在内
-ls package/src/main/ets/plugins/ | wc -l             # 应为 16
+# ④ 20 插件聚合完整 + 关键功能代码在内
+ls -d package/src/main/ets/plugins/*/ | wc -l               # 应为 20（另有 all.ets）
+grep -c "new LazyPlugin" package/src/main/ets/plugins/all.ets   # 应为 21
 grep -rc "webPageSnapshot" package/src/main/ets/ | grep -v ":0"   # 换成本版本的特性标记
 ```
 
-> **别发错包**：`ability.har` 是开发身份（`@ohos-rs/ability`）；仓里历史遗留的旧 `ohrs-ability.har`（旧流程产物，无版本号文件名）已过期，二者都不能发布。只发布版本化的 `ohrs-ability-<version>.har`。
+> **别发错包**：`ability.har` 与 `ohrs-ability-<version>.har` 是同一聚合树；只发布带版本号的 `ohrs-ability-<version>.har`（仓里历史遗留的无版本号 `ohrs-ability.har` 已过期，不能发布）。
 
 **完成后**：TaskUpdate → completed
 
@@ -275,12 +274,14 @@ ohpm install @ylong-rs/ohrs-ability
 
 #### 5b. 确认仓库无发布残留
 
-pack-publish 盖的发布身份只存在于生成物上，打包后已自动清理。发布完成后自检一次——若 `package/` 残留了 `@ylong-rs/ohrs-ability`，本地 `file:` 依赖按 `@ohos-rs/ability` 匹配会失效，下次构建就坏，还可能被误提交：
+发布身份只存在于生成物 `package/` 与 `ability.har`/`ohrs-ability-<version>.har`（均已 gitignore）中；源码 `native_ability/oh-package.json5` 仍是上游身份 `@ohos-rs/ability`：
 
 ```bash
 cd ${PROJECT_ROOT}/openharmony-ability
-grep '"name": "@' native_ability/oh-package.json5 package/oh-package.json5
-# 两行都应仍是 @ohos-rs/ability
+grep '"name": "@' native_ability/oh-package.json5
+# 应仍是 @ohos-rs/ability（源码零修改）
+git status --short
+# 应为空（package/ 与 *.har 均为生成物）
 ```
 
 #### 5c. 提交变更
@@ -294,10 +295,10 @@ grep '"name": "@' native_ability/oh-package.json5 package/oh-package.json5
 1. **现状盘点**：ohdev-git 落后 ohdev 约 7 周（停在 `0.4.0-beta.9`、重构前的旧单体布局）。同步前先 `git log --oneline ohdev..origin/ohdev-git` / 反向盘点各仓差距。
 2. **同步 10 仓**：把各仓 `ohdev` 的变更合入各自 `ohdev-git`（tauri、tao、wry、muda、tray-icon、openharmony-ability、window-vibrancy、plugins-workspace、cargo-mobile2、sentry-tauri）。
 3. **tauri-cli 模板换代**（关键差异，随同步吸收）：
-   - ArkTS 依赖：`"@ylong-rs/ohrs-ability": "0.4.0-beta.9"` → 新版本号
-   - `EntryAbility.ets.hbs` 旧版只 `import { NativeAbility }`；新版是双通道架构——16 个 bridge 插件 import + `bridgePlugins` 数组，加 `@tauri/app` 的 `PluginManager`/`STATIC_PLUGINS`（JS 层插件）
-   - **import 必须改写**：ohdev 侧模板 import 的是源身份 `'@ohos-rs/ability'`（工作区 `file:` 依赖按它匹配），合入 ohdev-git 时 mobile/desktop 两个模板的 import 都要改写为 `'@ylong-rs/ohrs-ability'`——直接合并会把 desktop 模板里已正确的 import 覆盖回源身份，悄悄回归已知 bug
-   - **已知 bug**：ohdev-git 的 **mobile** 模板 `EntryAbility.ets.hbs` import 的是 `'@ohos-rs/ability'` 而 dep 是 `@ylong-rs/ohrs-ability`（desktop 模板已正确），换代时一并修正
+   - ArkTS 依赖：`"@ylong-rs/ohrs-ability": "<新版本号>"`（单个聚合 HAR，不拆插件包）
+   - `EntryAbility.ets.hbs`（mobile + desktop）：`import { NativeAbility, allBridgePlugins } from '@ylong-rs/ohrs-ability'`，`bridgePlugins = allBridgePlugins`；`WindowAbility.ets` 从 `@ylong-rs/ohrs-ability` 导入 `NativeWindowAbility`；再叠加 `@tauri/app` 的 `PluginManager`/`STATIC_PLUGINS`（JS 层插件）
+   - **import 必须改写**：ohdev 侧模板 import 的是源身份 `'@ohos-rs/ability'` + 逐插件包 import（工作区依赖按它匹配），合入 ohdev-git 时两个模板都要改写为聚合包的 `'@ylong-rs/ohrs-ability'` + `allBridgePlugins`——直接合并会把 ohdev-git 模板覆盖回拆分形态
+   - tauri-cli 侧：`sync_bridge_plugin_factories` 识别聚合包 import 并保持 `allBridgePlugins` 原样；单 HAR 发现读 `openharmony-ability/ability.har`
 4. **验证**：用 ohdev-git 分支族的 tauri-cli 走一次 `tauri ohos init` + 构建，确认从 OHPM 拉到的 `@ylong-rs/ohrs-ability@<新版本>` 能编译启动。
 
 #### 5e. 下次发布清单
@@ -322,14 +323,14 @@ grep '"name": "@' native_ability/oh-package.json5 package/oh-package.json5
 | 问题 | 原因 | 解决 |
 |------|------|------|
 | `native_ability/LICENSE` 内容是 `../LICENSE` | symlink 在 Windows 检出的形态，**正常现象** | 无需处理——pack-publish 从仓根取真实文本 |
-| pack.bat 静默假成功 | git bash / PowerShell 直接跑 `.bat` 吃行首字符 | pack-publish.ps1 内部经 `cmd.exe /c` 调它，不受影响；单独手跑 pack.bat 时用 `cmd.exe //c "完整路径\\pack.bat"` |
+| pack.bat 静默假成功 | git bash / PowerShell 直接跑 `.bat` 吃行首字符 | pack-publish.ps1 内部经 `cmd.exe /c` 调它，不受影响；单独手跑时用 `npm run pack` 或 `cmd.exe //c "完整路径\\pack.bat"` |
 | 发布被拒：版本号已存在 | 未递增版本号 | 更新 `native_ability/oh-package.json5` 的 `version` |
 | 发布被拒：缺少必要文件 | HAR 内缺少 4 个必需文件之一 | 检查 `native_ability/` 对应文件是否存在且非空，重跑 pack-publish |
-| 发布被拒：README 包名不一致 | README 安装命令包名与 manifest `name` 不同 | pack-publish 已自动改写 README；若手改过 README，确认裸 `@ohos-rs/ability` 引用未残留（`-plugin-*` 引用除外） |
+| 发布被拒：README 包名不一致 | README 安装命令包名与 manifest `name` 不同 | pack-aggregate 已自动改写 README；若手改过 `native_ability/README.md`，确认裸 `@ohos-rs/ability` 引用会在打包时被盖成 `@ylong-rs/ohrs-ability`（`-plugin-*` 引用除外） |
 | 发布被拒：Failed to verify OHPM package group | 组织未创建或未认证 | OHPM → 个人中心 → 组织管理 → 创建并认证 `ylong-rs` |
 | `Private key without passphrase is not supported` | 密钥未设置密码 | 重新生成密钥时设置非空密码 |
 | `ohpm: command not found` | ohpm 不在 PATH 中 | 从 DevEco Studio 目录找到完整路径（Step 1d） |
 | `Saving key failed: No such file or directory` | `~` 路径展开失败 | 使用完整路径如 `/c/Users/<user>/.ssh/ohpm_publish_key` |
 | `ohpm WARN: contains source code` | ArkTS 包包含源码 | 预期行为，忽略即可 |
 | Windows CMD 报 `命令语法不正确` | 使用了 Git Bash 路径格式 | 改用 Windows 路径 + `ohpm.bat`（Step 4c） |
-| 拿 `ability.har` 或旧 `ohrs-ability.har` 去发布 | 混淆开发产物/旧流程产物 | 只发布 `ohrs-ability-<version>.har`（Step 3a） |
+| 拿旧无版本号 `ohrs-ability.har` 去发布 | 混淆旧流程产物 | 只发布 `ohrs-ability-<version>.har`（Step 3a） |
