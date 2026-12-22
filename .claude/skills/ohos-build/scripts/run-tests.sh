@@ -11,6 +11,7 @@
 # build 不需设备 SN；install/launch 用 DEVICE_SN。便于只重 install/launch 抓日志。
 
 set -e
+set -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -27,7 +28,13 @@ source "$SCRIPT_DIR/prerequisites.sh"
 
 OHOS_PROJECT="$PROJECT_ROOT/examples/api/src-tauri/gen/ohos"
 APP_JSON="$OHOS_PROJECT/AppScope/app.json5"
-BUNDLE_NAME=$(grep -o '"bundleName"[[:space:]]*:[[:space:]]*"[^"]*"' "$APP_JSON" | head -1 | sed 's/.*"bundleName"[[:space:]]*:[[:space:]]*"//;s/"//')
+# `|| true` keeps a missing file / no match from aborting silently under
+# `set -e` + `pipefail`; report the failure explicitly instead.
+BUNDLE_NAME=$(grep -m1 -o '"bundleName"[[:space:]]*:[[:space:]]*"[^"]*"' "$APP_JSON" | sed 's/.*"bundleName"[[:space:]]*:[[:space:]]*"//;s/"//' || true)
+if [ -z "$BUNDLE_NAME" ]; then
+    echo "ERROR: could not read bundleName from $APP_JSON" >&2
+    exit 1
+fi
 REPORT_DEVICE_PATH="/data/app/el2/100/base/$BUNDLE_NAME/cache/test-report.md"
 REPORT_LOCAL="$PROJECT_ROOT/examples/api/test-report.md"
 REPORT_LOCAL_WIN=$(echo "$REPORT_LOCAL" | sed 's|^/\(.\)/|\U\1:\\|; s|/|\\|g')
@@ -47,34 +54,64 @@ echo "Device: ${DEVICE_SN:-auto-detect}"
 echo "Device Type: ${OHOS_DEVICE_TYPE:-desktop}"
 echo ""
 
-# Step 0: Rebuild openharmony-ability HAR if sources changed
+# Step 0: Rebuild openharmony-ability HARs if sources changed
+# openharmony-ability #145 split the aggregate `ability.har` into per-plugin
+# HARs under `dist/` (produced by `pnpm run pack`); the core artifact is the
+# `ohos-rs-ability-<version>.har` that is not a `-plugin-` package.
 ABILITY_ROOT="$PROJECT_ROOT/../openharmony-ability"
-ABILITY_HAR="$ABILITY_ROOT/ability.har"
+# Select the newest packed core HAR by version, mirroring the CLI's
+# `core_har_in` (`has_packed_har_version` rejects the `<version>` placeholder
+# and an empty version; `sort_by_har_version` orders by semver, not mtime).
+# GNU `sort -V` alone ranks `1.0.0.har` below `1.0.0-beta.2.har`, so the script
+# sorts by zero-padded core numbers plus a prerelease key where a release is
+# represented by the `zzrelease` sentinel (ranks after `beta.N`/`rc.N`/etc.).
+# This is exact for the `x.y.z` / `x.y.z-beta.N` shapes `pnpm run pack`
+# produces; mixed or unusual prerelease identifiers (`alpha.beta`, build
+# metadata) are not given full semver precedence because this value only feeds
+# the freshness check below. There is no un-versioned fallback: `pnpm run pack`
+# never produces `dist/ohos-rs-ability.har` and the CLI rejects it.
+ABILITY_HAR="$(ls "$ABILITY_ROOT"/dist/ohos-rs-ability-*.har 2>/dev/null | grep -v -- '-plugin-' | grep -v '<' | grep -Ev '/ohos-rs-ability-\.har$' | awk '{
+    name = $0
+    sub(/^.*ohos-rs-ability-/, "", name)
+    sub(/\.har$/, "", name)
+    core = name
+    pre = ""
+    dash = index(name, "-")
+    if (dash > 0) {
+        core = substr(name, 1, dash - 1)
+        pre = substr(name, dash + 1)
+    }
+    split(core, nums, ".")
+    printf "%010d%010d%010d\t%s\t%s\n", nums[1], nums[2], nums[3], (pre == "" ? "zzrelease" : pre), $0
+  }' | sort -t "$(printf '\t')" -k1,1 -k2,2V | tail -1 | cut -f3 || true)"
 
 if [ -d "$ABILITY_ROOT" ]; then
     ABILITY_CHANGED=false
     if [ ! -f "$ABILITY_HAR" ]; then
         ABILITY_CHANGED=true
     else
-        # Check if any source file is newer than the HAR
-        NEWER=$(find "$ABILITY_ROOT/native_ability/src" "$ABILITY_ROOT/crates" "$ABILITY_ROOT/plugins" -newer "$ABILITY_HAR" -type f 2>/dev/null | head -1)
+        # Check if any source file is newer than the packed core HAR.
+        # `-print -quit` stops find at the first match itself (no `| head -1`,
+        # whose SIGPIPE would trip `pipefail`); `|| true` keeps a missing
+        # source directory (find exits non-zero) from aborting the script.
+        NEWER=$(find "$ABILITY_ROOT/native_ability/src" "$ABILITY_ROOT/crates" "$ABILITY_ROOT/plugins" -newer "$ABILITY_HAR" -type f -print -quit 2>/dev/null || true)
         if [ -n "$NEWER" ]; then
             ABILITY_CHANGED=true
         fi
     fi
 
     if [ "$ABILITY_CHANGED" = true ]; then
-        echo ">>> Step 0: Rebuilding openharmony-ability HAR..."
+        echo ">>> Step 0: Rebuilding openharmony-ability HARs (pnpm run pack)..."
         pushd "$ABILITY_ROOT" > /dev/null
-        ohrs build --arch arm64 --skip-napi-check 2>&1 | tail -5 || true
-        # pack.bat syncs native_ability ETS → package/ and tars ability.har.
-        # Run via PowerShell: Git Bash can't invoke .bat directly (cmd escape hell).
-        ABILITY_WIN=$(cygpath -w "$ABILITY_ROOT" 2>/dev/null || echo "$ABILITY_ROOT")
-        powershell.exe -NoProfile -Command "Set-Location -LiteralPath '$ABILITY_WIN'; & '.\pack.bat'" 2>&1 | tail -3
+        if ! pnpm run pack 2>&1 | tail -5; then
+            popd > /dev/null
+            echo "ERROR: pnpm run pack failed in $ABILITY_ROOT — refusing to continue with stale HARs." >&2
+            exit 1
+        fi
         popd > /dev/null
-        echo "    HAR rebuilt. ohpm sync deferred to cargo tauri ohos run (Step 3)."
+        echo "    HARs rebuilt; cargo tauri ohos build (Step 2) syncs them — no manual ohpm install."
     else
-        echo ">>> Step 0: openharmony-ability HAR is up-to-date, skipping."
+        echo ">>> Step 0: openharmony-ability HARs are up-to-date, skipping."
     fi
 fi
 
@@ -85,15 +122,16 @@ ohos_prerequisites
 
 # Step 2: cargo tauri ohos build (纯编译，不需设备)
 #   - 前端构建由 beforeBuildCommand 触发，继承 VITE_AUTOTEST=true
-#   - examples/api 专属：--features prod (tauri/custom-protocol) 让 app 加载打包前端而非连 dev server
+#   - examples/api 专属：--features "prod devtools" (tauri/custom-protocol +
+#     tauri/devtools)。devtools 必带：否则 CDP 相关套件整体 INFRA 红。
 #   - TAURI_OHOS_SKIP_DEVECO_SCRIPT=1 由 cargo tauri ohos CLI 自动设置，禁用 tauriPlugin TCP 回调
 echo ""
 echo ">>> Step 2: cargo tauri ohos build (device_type=${OHOS_DEVICE_TYPE:-desktop})..."
 export VITE_AUTOTEST=true
 export OHOS_DEVICE_TYPE="${OHOS_DEVICE_TYPE:-desktop}"
-export TAURI_BUILD_FEATURES="prod"
+export TAURI_BUILD_FEATURES="prod devtools"
 SRC_TAURI="$PROJECT_ROOT/examples/api/src-tauri"
-BUILD_ARGS=(ohos build --device-type "${OHOS_DEVICE_TYPE:-desktop}" --features prod)
+BUILD_ARGS=(ohos build --device-type "${OHOS_DEVICE_TYPE:-desktop}" --features "prod devtools")
 (cd "$SRC_TAURI" && cargo tauri "${BUILD_ARGS[@]}")
 
 # 验证 build 产物（signed HAP 必须存在，否则后续 install 无意义）
@@ -121,8 +159,19 @@ echo "    Uninstalling old bundle ($BUNDLE_NAME)..."
 "${HDC_T[@]}" shell bm uninstall -n "$BUNDLE_NAME" 2>&1 | tr -d '\r' || true
 
 echo "    Installing HAP..."
-INSTALL_OUT=$("${HDC_T[@]}" install "$SIGNED_HAP_WIN" 2>&1 | tr -d '\r')
+# `set +e` around the capture: `pipefail` would otherwise abort on a non-zero
+# hdc exit before the false-success diagnostics below can run.
+set +e
+INSTALL_RAW=$("${HDC_T[@]}" install "$SIGNED_HAP_WIN" 2>&1)
+INSTALL_RC=$?
+set -e
+INSTALL_OUT=$(printf '%s\n' "$INSTALL_RAW" | tr -d '\r' || true)
 echo "$INSTALL_OUT"
+if [ "$INSTALL_RC" -ne 0 ]; then
+    echo "ERROR: hdc install exited with code $INSTALL_RC."
+    echo "常见原因: 设备未连接 / 签名不匹配 / 空间不足 / bundleName 冲突 / 权限降级。"
+    exit 1
+fi
 # false-success 检测：hdc install 返回 0 但实际失败（msg 含 error/failed/false）
 if echo "$INSTALL_OUT" | grep -qiE 'error|failed|false|install.*fail|not enough|signature'; then
     echo "ERROR: hdc install failed (false-success: exit 0 but msg indicates failure)."
@@ -139,8 +188,16 @@ echo ""
 echo ">>> Step 4: aa start (launch EntryAbility)..."
 # 启动前清掉设备旧报告——防陈旧 footer 让 Step 5 轮询误判"套件已跑完"
 "${HDC_T[@]}" shell "rm -f $REPORT_DEVICE_PATH" 2>&1 | tr -d '\r' || true
-START_OUT=$("${HDC_T[@]}" shell aa start -b "$BUNDLE_NAME" -a EntryAbility 2>&1 | tr -d '\r')
+set +e
+START_RAW=$("${HDC_T[@]}" shell aa start -b "$BUNDLE_NAME" -a EntryAbility 2>&1)
+START_RC=$?
+set -e
+START_OUT=$(printf '%s\n' "$START_RAW" | tr -d '\r' || true)
 echo "$START_OUT"
+if [ "$START_RC" -ne 0 ]; then
+    echo "ERROR: aa start exited with code $START_RC."
+    exit 1
+fi
 if echo "$START_OUT" | grep -qiE 'error|fail|not.*found'; then
     echo "ERROR: aa start failed."
     exit 1
@@ -170,14 +227,23 @@ fi
 echo ""
 echo ">>> Step 6: Pulling test report..."
 rm -f "$REPORT_LOCAL"
+# `set +e` around the pull: `pipefail` would otherwise abort on a non-zero
+# cmd.exe/hdc exit before the "Failed to pull test report" diagnostics below.
+# hdc can also exit 0 after printing `[Fail]`, so the file check stays the
+# real success criterion.
+set +e
 if [ -n "$DEVICE_SN" ]; then
-    MSYS_NO_PATHCONV=1 cmd.exe /c "hdc -t $DEVICE_SN file recv $REPORT_DEVICE_PATH $REPORT_LOCAL_WIN" 2>&1 | tr -d '\r'
+    PULL_RAW=$(MSYS_NO_PATHCONV=1 cmd.exe /c "hdc -t $DEVICE_SN file recv $REPORT_DEVICE_PATH $REPORT_LOCAL_WIN" 2>&1)
+    PULL_RC=$?
 else
-    MSYS_NO_PATHCONV=1 cmd.exe /c "hdc file recv $REPORT_DEVICE_PATH $REPORT_LOCAL_WIN" 2>&1 | tr -d '\r'
+    PULL_RAW=$(MSYS_NO_PATHCONV=1 cmd.exe /c "hdc file recv $REPORT_DEVICE_PATH $REPORT_LOCAL_WIN" 2>&1)
+    PULL_RC=$?
 fi
+set -e
+printf '%s\n' "$PULL_RAW" | tr -d '\r' || true
 
 if [ ! -f "$REPORT_LOCAL" ]; then
-    echo "ERROR: Failed to pull test report from device."
+    echo "ERROR: Failed to pull test report from device (hdc file recv exit code $PULL_RC)."
     echo "Expected at: $REPORT_DEVICE_PATH"
     echo ""
     echo "Try increasing WAIT_SECONDS (current: $WAIT_SECONDS)"
@@ -192,7 +258,7 @@ fi
 # prefix of `git diff` — after the batch is committed, a report can be matched
 # to its commit by re-running `git diff <prev-head> <commit> | sha256sum`.
 PROV_HEAD=$(git -C "$PROJECT_ROOT" rev-parse --short=9 HEAD 2>/dev/null || echo unknown)
-PROV_DIRTY=$(git -C "$PROJECT_ROOT" status --porcelain 2>/dev/null | grep -cv '^??' || echo 0)
+PROV_DIRTY=$(git -C "$PROJECT_ROOT" status --porcelain 2>/dev/null | grep -cv '^??' || true)
 PROV_DIFF=$(git -C "$PROJECT_ROOT" diff 2>/dev/null | sha256sum | cut -c1-16)
 {
     echo ""

@@ -74,6 +74,50 @@ pub fn run() {
 pub(crate) static EXIT_CONFIRM_MODE: std::sync::atomic::AtomicBool =
   std::sync::atomic::AtomicBool::new(false);
 
+/// App-level print-state forwarder state: the sender lives for the process
+/// and its receiver thread is started once in `setup`.
+#[cfg(target_env = "ohos")]
+struct OhosPrintStateSender(
+  std::sync::Mutex<
+    std::sync::mpsc::Sender<openharmony_ability_plugin_webview::WebviewPrintStateEvent>,
+  >,
+);
+
+/// Binds the current WebView bridge session to the app-level print-state
+/// forwarder. The binding is session-scoped: the plugin clears the callback
+/// when that Ability is destroyed, so this is called again on `Resumed` to
+/// bind a replacement session (replacing the handler on the current session
+/// keeps repeated Resume calls idempotent).
+#[cfg(target_env = "ohos")]
+fn bind_ohos_print_state_handler(
+  sender: &std::sync::mpsc::Sender<openharmony_ability_plugin_webview::WebviewPrintStateEvent>,
+) {
+  let ohos_app = match tauri::ohos::APP
+    .lock()
+    .ok()
+    .and_then(|guard| guard.as_ref().cloned())
+  {
+    Some(ohos_app) => ohos_app,
+    None => {
+      log::warn!("[api] print-state handler not bound: OHOS app unavailable");
+      return;
+    }
+  };
+  let client = match openharmony_ability_plugin_webview::WebviewClient::new(&ohos_app) {
+    Ok(client) => client,
+    Err(e) => {
+      log::warn!("[api] print-state handler not bound: WebView session unavailable: {e}");
+      return;
+    }
+  };
+  let sender = sender.clone();
+  if let Err(e) = client.set_print_state_handler(move |event| {
+    let _ = sender.send(event);
+  }) {
+    log::warn!("[api] failed to bind print-state handler: {e}");
+  }
+}
+
 fn init_sentry() -> sentry::ClientInitGuard {
   sentry::init((
     option_env!("SENTRY_DSN").unwrap_or(""),
@@ -115,6 +159,26 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
     .map(|c| tauri_plugin_sentry::minidump::init(c));
 
   let mut builder = builder;
+
+  // OHOS fault-injection bridge plugin (coverage builds). openharmony-ability
+  // #145 moved the registry out of the ability crate into a standalone plugin
+  // crate, so the host must declare it explicitly; it has to happen before
+  // `Builder::build` -> `tauri::ohos::init()`, whose registry snapshot the
+  // ArkTS `configurePlugins` handshake reads.
+  #[cfg(all(target_env = "ohos", feature = "fault-injection"))]
+  match tauri::ohos::APP.lock() {
+    Ok(guard) => match guard.as_ref() {
+      Some(ohos_app) => {
+        if let Err(e) = ohos_app
+          .register_plugin(openharmony_ability_plugin_fault_injection::FaultInjectionBridgePlugin)
+        {
+          log::error!("[api] failed to register FaultInjectionBridgePlugin: {e}");
+        }
+      }
+      None => log::error!("[api] OpenHarmonyApp not initialized; fault injection unavailable"),
+    },
+    Err(e) => log::error!("[api] APP mutex poisoned: {e}"),
+  }
 
   #[cfg(not(target_env = "ohos"))]
   {
@@ -368,16 +432,19 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
         log::info!("[setup] after menu_plugin::init");
       }
 
-      // OHOS: forward print-job terminal states (succeed/fail/cancel/block) from the
-      // openharmony-ability crossbeam channel to the frontend as "ohos-print-state"
-      // events. The channel is fed by the bridge "print-state" main-thread event
-      // (WebviewPlugin.ets PrintTask handlers). recv runs on this worker thread only —
-      // never on the NAPI main thread (deadlock precedent).
+      // OHOS: forward print-job terminal states (succeed/fail/cancel/block) to the
+      // frontend as "ohos-print-state" events. The channel and receiver thread are
+      // app-level and start once; the handler is bound to the current WebView
+      // session here and rebound on RunEvent::Resumed after an Ability rebuild
+      // (the plugin clears the old session's callback on AbilityDestroyed). recv
+      // runs on a worker thread only — never on the NAPI main thread (deadlock
+      // precedent).
       #[cfg(target_env = "ohos")]
       {
         let app_handle = app.handle().clone();
+        let (sender, receiver) =
+          std::sync::mpsc::channel::<openharmony_ability_plugin_webview::WebviewPrintStateEvent>();
         std::thread::spawn(move || {
-          let receiver = openharmony_ability_plugin_webview::print_state_receiver();
           while let Ok(event) = receiver.recv() {
             let payload = serde_json::json!({
               "id": event.id,
@@ -387,6 +454,8 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
             let _ = app_handle.emit("ohos-print-state", payload);
           }
         });
+        app.manage(OhosPrintStateSender(std::sync::Mutex::new(sender.clone())));
+        bind_ohos_print_state_handler(&sender);
       }
 
       // OHOS device-verification hook for issues #100/#101 (app.exit /
@@ -724,7 +793,10 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
       // Setup window event tracking
       let app_handle = app.handle().clone();
       webview.on_window_event(move |event| {
-        log::info!("on_window_event");
+        // Include the event kind: the close-chain probe (probe-close-1215.py)
+        // greps for `on_window_event: CloseRequested` / `: Destroyed` to prove
+        // the listener received each event, not just that the hook fired.
+        log::info!("on_window_event: {:?}", event);
         let tracker = app_handle.state::<EventTracker>();
         tracker.window_events.lock().unwrap().push(format!("{:?}", event));
       });
@@ -1135,6 +1207,17 @@ pub fn run_app<R: Runtime, F: FnOnce(&App<R>) + Send + 'static>(
       // (zero windows + live tray loop) cannot occur on OHOS anyway — the
       // main window's close is the app-level close, which the probe cancels
       // as a whole.
+      #[cfg(target_env = "ohos")]
+      RunEvent::Resumed => {
+        if let Some(state) = _app_handle.try_state::<OhosPrintStateSender>() {
+          let sender = state
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+          bind_ohos_print_state_handler(&sender);
+        }
+      }
       #[cfg(all(desktop, not(target_env = "ohos")))]
       RunEvent::ExitRequested { api, code, .. } if code.is_none() => {
         api.prevent_exit();

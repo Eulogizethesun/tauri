@@ -914,6 +914,14 @@ impl<'a, R: Runtime, M: Manager<R>> WindowBuilder<'a, R, M> {
   }
 
   /// Sets the window to be initially focused.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time focus intent is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). Persistent unfocusability requires calling
+  ///   [`Window::set_focusable`] with `false` after creation; the deprecated
+  ///   `focus()` cannot be used as a substitute.
   #[must_use]
   #[deprecated(
     since = "1.2.0",
@@ -925,6 +933,15 @@ impl<'a, R: Runtime, M: Manager<R>> WindowBuilder<'a, R, M> {
   }
 
   /// Whether the window will be initially focused or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time `focused` is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). To make the window persistently unfocusable, call
+  ///   [`Window::set_focusable`] with `false` after creation. Note that
+  ///   [`Window::set_focus`] cannot transfer a sub-window's input focus (it
+  ///   only raises the window).
   #[must_use]
   pub fn focused(mut self, focused: bool) -> Self {
     self.window_builder = self.window_builder.focused(focused);
@@ -932,6 +949,11 @@ impl<'a, R: Runtime, M: Manager<R>> WindowBuilder<'a, R, M> {
   }
 
   /// Whether the window will be focusable or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Not consumed at creation time. Call [`Window::set_focusable`]
+  ///   at runtime for persistent focusability control.
   #[must_use]
   pub fn focusable(mut self, focusable: bool) -> Self {
     self.window_builder = self.window_builder.focusable(focusable);
@@ -1038,6 +1060,22 @@ impl<R: Runtime, M: Manager<R>> WindowBuilder<'_, R, M> {
   pub fn ohos_window_kind(mut self, kind: OHOSWindowKind) -> Self {
     self.window_builder = self.window_builder.ohos_window_kind(kind);
     self
+  }
+}
+
+/// OpenHarmony specific APIs
+#[cfg(target_env = "ohos")]
+impl<R: Runtime> Window<R> {
+  /// Returns the OHOS OS-level window ID (0 for the main UIAbility window,
+  /// >0 for SubWindow sub-windows and subsequent UIAbility instances), or
+  /// `None` when the window no longer resolves to a live OS window.
+  ///
+  /// Since openharmony-ability #145 the window id is pre-allocated by
+  /// `create_os_window` for every non-primary window and carried by the
+  /// runtime dispatcher; there is no label→id registry anymore, so callers
+  /// must hold the window handle rather than look it up by label.
+  pub fn ohos_window_id(&self) -> Option<i64> {
+    self.window.dispatcher.ohos_window_id().ok().flatten()
   }
 }
 
@@ -1976,15 +2014,14 @@ impl<R: Runtime> Window<R> {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** a `window.close()` call made by the web page itself
-  ///   (JS, delivered through ArkWeb's Web `onWindowExit` event) routes
-  ///   through the same notify-only close chain this API uses: on
-  ///   sub-windows and spawned UIAbility windows (id > 0) it also emits
-  ///   `WindowEvent::CloseRequested` and honors `prevent_close`. On the
-  ///   bootstrap main window (id 0) the page-initiated close is a no-op --
-  ///   the destroy-window bridge refuses id 0, so no close chain is
-  ///   attached there. This API (and the JS `getCurrentWindow().close()`)
-  ///   emits `WindowEvent::CloseRequested` and honors `prevent_close`.
+  /// - **OpenHarmony:** a page navigation to the `close-window.invalid`
+  ///   convention URL is handled by the runtime for sub-windows and spawned
+  ///   UIAbility windows (id > 0): it routes through the same vetoable close
+  ///   chain as this API, emitting `WindowEvent::CloseRequested` and honoring
+  ///   `prevent_close`. On the bootstrap main window (id 0) the page-initiated
+  ///   close is not intercepted. This API (and the JS
+  ///   `getCurrentWindow().close()`) emits `WindowEvent::CloseRequested` and
+  ///   honors `prevent_close`.
   pub fn close(&self) -> crate::Result<()> {
     self.window.dispatcher.close().map_err(Into::into)
   }

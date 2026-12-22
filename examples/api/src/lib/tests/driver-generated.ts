@@ -125,7 +125,9 @@
 //               sub-window hide arm), the real ArkTS-side read-back
 //               (win.getWindowStatus() via WindowPlugin.ets windowState)
 //               is reachable only through the ability repo's
-//               plugin-window NAPI client (crates/plugin-window/src/lib.rs:771)
+//               plugin-window NAPI client (openharmony-ability
+//               crates/plugin-window/src/client.rs
+//               WindowClient::is_window_minimized)
 //               which no tauri JS surface routes to, and the three log
 //               signals stay capture-dependent (a case cannot read hilog
 //               at runtime). Chosen arm, recorded for the issue reply:
@@ -135,21 +137,43 @@
 //               (the case passes even when ArkTS no-ops after the eager
 //               mirror write). All pre-existing assertions kept verbatim;
 //               the case remains a plain TestCase (still not blind()).
-//   (SHA pending - the entry below is header-touching, its SHA filled
-//               in by the next hand-edit per protocol) - the 2026-11-30
-//               doc-consistency sweep (review tauri#262 T262R-13's
-//               symbol-anchor remedy applied to this file's one stale
-//               cross-repo line anchor): 5b20181e6's SHA filled into
+//   aec283731 - the 2026-11-30 doc-consistency sweep (review tauri#262
+//               T262R-13's symbol-anchor remedy applied to this file's one
+//               stale cross-repo line anchor): 5b20181e6's SHA filled into
 //               its entry above per protocol, and that entry's
 //               "tao window.rs:2115" reference replaced with the
 //               symbol anchor "tao's platform_impl is_minimized()"
 //               (tao's src/window.rs is 1924 lines so the number had
 //               long stopped resolving; the mirror implementation is
 //               the OHOS platform_impl one); the OTHER cross-repo
-//               reference below (crates/plugin-window/src/lib.rs:771
-//               is_window_minimized, in this entry and once more
-//               around dg:750) was re-verified exact at the ability
-//               head 81874214 and kept verbatim
+//               reference below (is_window_minimized, in this entry and
+//               once more in the float.hide+show+center smoke case's
+//               comment below) was re-verified exact at the ability head
+//               81874214; on 2026-12-18 its stale line anchor
+//               (crates/plugin-window/src/lib.rs:771) was replaced by the
+//               symbol anchor openharmony-ability
+//               crates/plugin-window/src/client.rs
+//               WindowClient::is_window_minimized
+//   (SHA pending - the entry below is header-touching, its SHA filled
+//               in by the next hand-edit per protocol) - the 2026-12-18
+//               coverage-batch skip fixes: aec283731's SHA filled into
+//               its entry above per protocol. store.lifecycle now calls
+//               save() before reload() (reload reads the store file from
+//               disk; on a fresh store only save() or the 100ms auto-save
+//               debounce armed by set() writes it, so reload() before
+//               save() could hit ENOENT and be swallowed as a skip by
+//               blind()).
+//               side.clipboard.writeImage.tiny now sends a valid 1x1 RGBA
+//               map via raw invoke instead of the 'no-such-image' path
+//               string (that only hit the missing-file error branch and
+//               was likewise skipped), exercising a successful tiny write
+//               and clearing the clipboard in a finally block so that
+//               bad.clipboard.read_image.unsupported keeps its
+//               empty-clipboard branch even when write_image rejects. The
+//               stale in-file dg:750 text pointer in the aec283731 entry
+//               above and the stale external driver-generated.ts:1014 / :962
+//               anchors (manual_tests.md, TestRunner.svelte, sow-check.mjs,
+//               sow-registry-S5t.ts) were replaced by symbol anchors.
 // 用例语义: 盲调用（执行即覆盖）——错误被吞掉但错误分支被点亮；
 //           命令/插件不存在 → skip；其余任何结果（含业务错误）→ pass。
 import { skip, skipOnMobile, type TestCase } from '../test-runner';
@@ -410,7 +434,10 @@ export const driverTests: TestCase[] = [
     const { check } = await import('@tauri-apps/plugin-updater'); await check();
   }),
   driverCase('store.lifecycle', async () => {
-    const { load } = await import('@tauri-apps/plugin-store'); const s = await load(uniq('store') + '.json'); await s.set('k', 'v'); await s.get('k'); await s.has('k'); await s.keys(); await s.values(); await s.length(); await s.entries(); await s.reload(); await s.save(); await s.delete('k'); await s.clear(); await s.close();
+    // save() precedes reload(): reload() reads the store file from disk,
+    // and a fresh store only has a file once save() (or the 100ms auto-save
+    // debounce armed by set()) has written one.
+    const { load } = await import('@tauri-apps/plugin-store'); const s = await load(uniq('store') + '.json'); await s.set('k', 'v'); await s.get('k'); await s.has('k'); await s.keys(); await s.values(); await s.length(); await s.entries(); await s.save(); await s.reload(); await s.delete('k'); await s.clear(); await s.close();
   }),
   driverCase('store.reset', async () => {
     const { load } = await import('@tauri-apps/plugin-store'); const s = await load(uniq('store2') + '.json'); await s.set('k1', 1); await s.set('k2', 2); await s.reset(); await s.close();
@@ -761,8 +788,9 @@ export const driverTests: TestCase[] = [
       // set_visible's sub-window hide arm). The real read-back exists on
       // the ArkTS side (WindowPlugin.ets windowState -> win.getWindowStatus(),
       // a live WindowStatusType read) but its only Rust caller is the
-      // ability repo's plugin-window NAPI client (crates/plugin-window
-      // src/lib.rs:771 is_window_minimized) - the tauri JS surface routes
+      // ability repo's plugin-window NAPI client (openharmony-ability
+      // crates/plugin-window/src/client.rs
+      // WindowClient::is_window_minimized) - the tauri JS surface routes
       // plugin:window|is_minimized through the dispatcher to tao's mirror,
       // never to that client, and examples/api's cmd.rs exposes no
       // window-state read command. The three hilog signals named in the
@@ -1021,7 +1049,18 @@ export const sideReplayTests: TestCase[] = [
     const { requestPermissions } = await import('@tauri-apps/plugin-geolocation'); await requestPermissions();
   }),
   sideCase('side.clipboard.writeImage.tiny', async () => {
-    await invoke('plugin:clipboard-manager|write_image', { image: 'no-such-image' });
+    // Valid 1x1 RGBA map (JsImage::Rgba). The former 'no-such-image' path
+    // string only reached the missing-file error branch on backends that
+    // load the path (desktop); Android/iOS reject write_image as unsupported
+    // before inspecting the payload, so either payload is skipped there.
+    try {
+      await invoke('plugin:clipboard-manager|write_image', { image: { rgba: [255, 0, 0, 255], width: 1, height: 1 } });
+    } finally {
+      // Clear unconditionally (also when write_image rejects) so
+      // bad.clipboard.read_image.unsupported still reaches its
+      // empty-clipboard error branch.
+      const { clear } = await import('@tauri-apps/plugin-clipboard-manager'); await clear();
+    }
   }),
   sideCase('side.haptics.vibrate.long', async () => {
     await invoke('plugin:haptics|vibrate', { duration: 100 }); await delay(200);

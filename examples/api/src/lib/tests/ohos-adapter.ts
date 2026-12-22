@@ -118,7 +118,7 @@ export const ohosAdapterTests: TestCase[] = [
       console.log('[manual] with_clipboard(false): select text + Ctrl+C → clipboard unchanged');
       console.log('[manual] with_clipboard(true):  Ctrl+C → copies normally');
       console.log('[manual] with_zoom_hotkeys(false): Ctrl+= / Ctrl+- → no zoom');
-      console.log('[manual] with_zoom_hotkeys(true):  Ctrl+= / Ctrl+- → ArkWeb native zoom');
+      console.log('[manual] with_zoom_hotkeys(true):  Ctrl+= / Ctrl+- → zoom one 20% step through the tauri polyfill (set_webview_zoom; Ctrl+0 resets to 1.0)');
       console.log('[manual] programmatic pasteboard read/write unaffected by flag');
     },
   },

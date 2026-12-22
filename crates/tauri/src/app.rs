@@ -90,23 +90,36 @@ impl ExitRequestApi {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** an `ExitRequested` event with `code: None` is
-  ///   preventable only through the PC/2-in-1 pre-close probe
-  ///   (`UIAbility.onPrepareToTerminateAsync`), which requires the app to
-  ///   declare `ohos.permission.PREPARE_APP_TERMINATE` (normal, system_grant;
-  ///   already included in the tauri-cli open-harmony template) in its entry
-  ///   `module.json5` -- older projects or custom `module.json5` files need to
-  ///   add it. The probe is an API 15+ (HarmonyOS 5.0.3+) interface: on
-  ///   older systems the framework has no such callback, so it is never
-  ///   invoked and the exit proceeds silently with no interception chance.
-  ///   On API 15-18 it only executes on PC and 2-in-1 devices (Tablet is
-  ///   additionally covered from API 19); when the permission is missing or
-  ///   the device form factor is not supported, the system skips the
-  ///   callback entirely, so the exit proceeds and `prevent_exit` is never
-  ///   invoked for it. The last-window teardown
-  ///   path also emits `code: None`, but by then the system has already
-  ///   committed to destroying the UIAbility window stage -- calling
-  ///   `prevent_exit` there cannot keep the app alive.
+  /// - **OpenHarmony:** `ExitRequested` with `code: None` is dispatched from
+  ///   three paths, two of which are preventable:
+  ///   - the 2-in-1/tablet Ability pre-termination probe
+  ///     (`UIAbility.onPrepareToTerminate` on API 12-14,
+  ///     `UIAbility.onPrepareToTerminateAsync` on API 15+), which requires the
+  ///     app to declare `ohos.permission.PREPARE_APP_TERMINATE` (normal,
+  ///     system_grant; already included in the tauri-cli open-harmony template)
+  ///     in its entry `module.json5` -- older projects or custom `module.json5`
+  ///     files need to add it. The system invokes it for Ability pre-termination
+  ///     (such as Dock/system close on API 15+, or Ability close on API 12-14);
+  ///     when the permission is missing or the device form factor is not
+  ///     supported, the system skips the callback entirely, so the exit proceeds
+  ///     and `prevent_exit` is never invoked for it. Calling `prevent_exit` here
+  ///     cancels the termination;
+  ///   - the main-window (UIAbility root) close gate: a close request that
+  ///     reaches the runtime through the window close interceptor while no exit
+  ///     is in flight. On API 15+ title-bar close-button clicks route through
+  ///     per-window `windowWillClose` instead of the probe, so the gate's
+  ///     `ExitRequested` is the veto point. Calling `prevent_exit` here cancels
+  ///     the close and keeps the window and the runtime's window accounting
+  ///     alive. After the probe accepted the exit (API 12-14 and API 15+
+  ///     system termination), the ability hands the request to the same close
+  ///     interceptors, but the exit is already in flight, so the gate completes
+  ///     the teardown without dispatching `ExitRequested` again;
+  ///   - the all-windows-closed path after a sub-window's destruction has been
+  ///     confirmed. By then that window is already gone, so `prevent_exit` only
+  ///     skips the process exit request, not the completed teardown.
+  ///   The `LoopDestroyed` fallback (when no `ExitRequested` was sent yet) runs
+  ///   after the system has begun teardown; calling `prevent_exit` there cannot
+  ///   stop it.
   pub fn prevent_exit(&self) {
     if self.code != Some(RESTART_EXIT_CODE) {
       self.tx.send(ExitRequestedEventAction::Prevent).unwrap();
@@ -222,11 +235,14 @@ pub enum RunEvent {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** `code: None` events come from the PC/2-in-1
-  ///   pre-close probe -- the only preventable source, requiring
-  ///   `ohos.permission.PREPARE_APP_TERMINATE` -- and from last-window
-  ///   teardown, which is not preventable because the window stage
-  ///   destruction is already committed -- see
+  /// - **OpenHarmony:** `code: None` events come from the Ability
+  ///   pre-termination probe (requires `ohos.permission.PREPARE_APP_TERMINATE`),
+  ///   the main-window close gate, and the all-windows-closed path after a
+  ///   sub-window's destruction. The probe and the main-window close gate are
+  ///   preventable (they cancel the close); the all-windows-closed path runs
+  ///   after that window's teardown, so `prevent_exit` there only skips the
+  ///   process exit; the `LoopDestroyed` fallback runs after the system has
+  ///   begun teardown and cannot be stopped -- see
   ///   [`ExitRequestApi::prevent_exit`] for details.
   #[non_exhaustive]
   ExitRequested {
@@ -525,25 +541,23 @@ impl<R: Runtime> AppHandle<R> {
   /// dispatch result is propagated, so the caller can tell "never dispatched"
   /// apart from a delivered change.
   ///
-  /// On OHOS the wry runtime queues the receipt with the event loop and the
-  /// deferred ArkTS `setColorMode` tick fires it with the real verdict (at
-  /// most once — a dropped receipt drops the command side's oneshot sender
-  /// with it, so the awaiting receiver resolves immediately on the
-  /// dropped-channel arm instead of waiting out the command-side timeout;
-  /// only a receipt that stays alive without a verdict keeps the caller
-  /// waiting until that timeout). OHOS known boundary (full mechanics in
-  /// tao's `ThemeReceipt` doc): receipt/completion pairing is by ARRIVAL
-  /// ORDER, not call identity — a bare completion (the native `set_theme` /
-  /// window-level setTheme path, which records a completion owning no
-  /// receipt) pops the queue-head receipt, and a lost completion (a stale
-  /// HAR that never notifies) leaves a receipt unmatched; an unmatched
-  /// receipt is reclaimed once it outlives tao's 10s TTL, an age threshold
-  /// rather than a guarantee that a stale head receipt is reclaimed before
-  /// the next completion pops it, so a cadence of calls 5–10s apart can
-  /// chain the mispairing. The 5s command-side timeout makes a starved
-  /// caller fall back to the legacy fire-and-forget semantics; the root fix
-  /// is a call-id on the setColorMode wire (issue
-  /// Eulogizethesun/tauri#264).
+  /// On OHOS the wry runtime routes the receipt to the tao event loop, which
+  /// submits the color-mode request through `AppControlClient::set_color_mode`.
+  /// The bridge client correlates the deferred ArkTS `setColorMode` tick with
+  /// the request id, so the receipt fires at most once with the real verdict:
+  /// `true` when the tick succeeded, `false` when it failed (the override has
+  /// already been rolled back to follow-system before the receipt fires) or
+  /// when no bridge client could be created (the override is rolled back and
+  /// the receipt fires `false` immediately before the call returns). The
+  /// receipt runs on the bridge executor task that received the correlated
+  /// completion (or on the calling thread for the synchronous rejection), not
+  /// on an event-loop drain. A dropped receipt (for example when the event
+  /// loop is closing and the message cannot be dispatched) drops the command
+  /// side's oneshot sender with it, so the awaiting receiver resolves
+  /// immediately on the dropped-channel arm instead of waiting out the
+  /// command-side timeout; only a receipt that stays alive without a verdict
+  /// keeps the caller waiting until that timeout. Full mechanics are in tao's
+  /// `ThemeReceipt` doc (issue Eulogizethesun/tauri#264).
   /// On every other platform the `RuntimeHandle` default implementation
   /// forwards to `set_theme` and fires the receipt immediately with `true`,
   /// which there only certifies acceptance: wry's desktop `set_theme` is a

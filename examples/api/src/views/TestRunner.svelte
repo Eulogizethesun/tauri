@@ -2303,7 +2303,7 @@ Expected behavior:
   }
 
   // SOW §六 S6-138「打开帮助」— plugin-shell.open('help')（cov 镜像
-  // driver-generated.ts:1014 side.shell.open.help）。判据=帮助目标被打开，
+  // driver-generated.ts 的 side.shell.open.help）。判据=帮助目标被打开，
   // 或按契约明确拒绝——两种结局皆 PASS（manual_tests.md §四十）。
   async function manualShellOpenHelp() {
     await wrapManual('@tauri-apps/plugin-shell.open', async () => {

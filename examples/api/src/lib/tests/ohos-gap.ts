@@ -1,4 +1,5 @@
 import { skip, type TestCase } from '../test-runner';
+import { isOhosClipboardReadDenied } from './plugins';
 
 function assert(condition: boolean, msg: string) {
   if (!condition) throw new Error(msg);
@@ -358,17 +359,89 @@ export const ohosGapTests: TestCase[] = [
     category: 'side-effect',
     async fn() {
       const { writeHtml, readText } = await import('@tauri-apps/plugin-clipboard-manager');
-      const marker = `tauri-gap-html-${Date.now()}`;
+      const marker = `tauri-gap-html-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       try {
         await writeHtml(`<b>${marker}</b>`, marker);
+      } catch (e) {
+        if (isMissing(e)) skip(`clipboard writeHtml not available (pre-task1): ${e}`);
+        throw e;
+      }
+      try {
         const back = await readText();
         assert(typeof back === 'string', `readText should return string, got ${typeof back}`);
-        // readText returns the altText (plain representation) on platforms that
-        // store HTML+alt. OHOS clipboard is partial (memory: readText may return
-        // empty / hang) — record the value, don't over-assert equality.
-        console.log(`[clipboard.writeHtml] readText after writeHtml → "${back}" (expected "${marker}")`);
+        // OHOS without the READ_PASTEBOARD grant resolves an empty read instead
+        // of rejecting (mirror plugins.ts) — that is the documented platform
+        // limitation, not evidence the round-trip works. An empty read is also
+        // what a silent writeHtml drop looks like, so on OHOS discriminate
+        // before deciding which one this run hit.
+        if (back === '') {
+          const { platform } = await import('@tauri-apps/plugin-os');
+          if (platform() !== 'ohos') {
+            // Non-OHOS backends (arboard) implement `set_html(html, alt_text)`
+            // and `read_text` returns the altText: an empty read here means
+            // writeHtml did not land or readText regressed — fail, never skip.
+            throw new Error(
+              'readText resolved empty after writeHtml(html, altText) on a non-OHOS backend — writeHtml/readText round-trip regression'
+            );
+          }
+          // Discriminator: write this run's marker as plain text and read it
+          // back. If the plain-text path also reads empty, the pasteboard is
+          // unreadable here (READ_PASTEBOARD missing) — the documented OHOS
+          // limitation, disclosed. If plain text lands, the transport works
+          // and the empty writeHtml read means the html representation did
+          // not land — a real defect this case exists to catch.
+          const { writeText: probeWrite, readText: probeRead } = await import(
+            '@tauri-apps/plugin-clipboard-manager'
+          );
+          const probe = `${marker}-probe`;
+          let probed = '';
+          try {
+            await probeWrite(probe);
+            probed = await probeRead();
+          } catch (e) {
+            if (isMissing(e)) skip(`clipboard readText not available: ${e}`);
+            if (await isOhosClipboardReadDenied(e)) {
+              skip(`readText unavailable (READ_PASTEBOARD not granted) — known OHOS platform limitation; writeHtml round-trip unverifiable here: ${e}`);
+            }
+            throw e;
+          }
+          if (probed === '') {
+            skip('readText resolved empty after both writeHtml and writeText probes (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          }
+          assert(
+            probed.includes(probe),
+            `plain-text probe read back "${probed}" without its marker — plain writes do not land on this backend (transport defect, distinct from the writeHtml question)`
+          );
+          assert(
+            false,
+            'plain-text write lands and reads back, but writeHtml left the clipboard empty — the html write did not land (transport defect)'
+          );
+        }
+        // A non-empty read must carry this run's unique marker: every legal
+        // representation (altText verbatim, or a re-serialized plain-text/HTML
+        // form of it) contains it, so a stale clipboard value left by an
+        // earlier case cannot make a silently-dropped write look like a pass.
+        // Exact equality is still not asserted (HTML may be re-serialized).
+        assert(
+          back.includes(marker),
+          `readText after writeHtml → "${back}" — marker "${marker}" missing (stale clipboard or the write did not land)`
+        );
       } catch (e) {
-        if (isMissing(e)) skip(`clipboard writeHtml/readText not available (pre-task1): ${e}`);
+        const m = String((e as Error)?.message ?? e);
+        // A skip() raised inside the try must keep its original reason; do not
+        // let the READ_PASTEBOARD/pasteboard-rejection matching below rewrite
+        // it into a different skip message.
+        if (m.startsWith('skip:')) throw e;
+        if (isMissing(e)) skip(`clipboard readText not available (pre-task1): ${e}`);
+        // OHOS without the restricted READ_PASTEBOARD grant: the client
+        // reports it as AuthorizationRequired or the pasteboard error code
+        // 201 (both matched structurally by isOhosClipboardReadDenied; the
+        // generic "check READ_PASTEBOARD" wrapper text is NOT matched).
+        // writeHtml ran in its own try above, so only read-side errors reach
+        // this match.
+        if (await isOhosClipboardReadDenied(e)) {
+          skip('readText denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+        }
         throw e;
       }
     },

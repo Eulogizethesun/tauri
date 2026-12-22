@@ -221,9 +221,9 @@ async function defaultWindowIcon(): Promise<Image | null> {
  *   promise holds only when the verdict arrives within the command-side
  *   timeout: on a stale bridge (no deferred tick ever runs, e.g. early
  *   startup before the loop is up) the call resolves successfully after
- *   the timeout instead, and a receipt whose verdict arrives late can
- *   mis-pair with a subsequent call (arrival-order pairing; see issue
- *   #264).
+ *   the timeout instead. The bridge client correlates each verdict with its
+ *   request id, so a late verdict for an already-timed-out call cannot
+ *   mis-pair with a subsequent call.
  *
  * @since 2.0.0
  */

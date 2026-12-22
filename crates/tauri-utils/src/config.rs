@@ -2015,9 +2015,22 @@ pub struct WindowConfig {
   #[serde(default)]
   pub fullscreen: bool,
   /// Whether the window will be initially focused or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time `focus: false` is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). To make the window persistently unfocusable, call
+  ///   `set_focusable(false)` after creation. Note that `set_focus` cannot
+  ///   transfer a sub-window's input focus (it only raises the window).
   #[serde(default = "default_true")]
   pub focus: bool,
   /// Whether the window will be focusable or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Not consumed at creation time; call `set_focusable` at
+  ///   runtime for persistent focusability control.
   #[serde(default = "default_true")]
   pub focusable: bool,
   /// Whether the window is transparent or not.
@@ -2140,6 +2153,15 @@ pub struct WindowConfig {
   /// - **Windows**: Controls WebView2's [`IsZoomControlEnabled`](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2settings?view=webview2-winrt-1.0.2420.47#iszoomcontrolenabled) setting.
   /// - **MacOS / Linux**: Injects a polyfill that zooms in and out with `ctrl/command` + `-/=`,
   /// 20% in each step, ranging from 20% to 1000%. Requires `webview:allow-set-webview-zoom` permission
+  /// - **OHOS (desktop)**: Injects the same `ctrl` + `-`/`=`/`0` polyfill, which zooms through
+  /// `set_webview_zoom` (20% steps; effective range 100%–400%, because wry clamps ArkWeb's zoom
+  /// window to `[1.0, 4.0]`). Main-window and sub-window webviews created by the builder pin
+  /// ArkWeb's own combo zoom off on API 22+ (`zoomControlAccess(false)`); below API 22 that
+  /// attribute is unavailable, so the engine's Ctrl zoom path can stay active alongside the
+  /// polyfill. When enabled the chords reach the polyfill, and when disabled the ArkUI key
+  /// intercept consumes the Ctrl zoom chords. On OHOS mobile the shortcuts are unsupported:
+  /// tauri injects no polyfill and registers no `set_webview_zoom` command there
+  /// (builder-created webviews still pin the engine combo zoom off on API 22+).
   ///
   /// - **Android / iOS**: Unsupported.
   #[serde(default, alias = "zoom-hotkeys-enabled")]

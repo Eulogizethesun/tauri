@@ -4,7 +4,7 @@ import type { SowItem } from './sow-registry';
 // 证据源（1109 逐条对账结果落档于本表；原 BLOCK 转录稿已删）：
 // - std    = tests/tray.ts（31 条，整套 desktopOnlySuite 桌面形态门控）
 // - manual = doc/manual_tests.md §一 Tray（整节）/ §十四 Predefined Multi-Window（整节）
-// - cov    = tests/driver-generated.ts L280 cmd.simulate_tray_click（托盘相邻仅此 1 条）
+// - cov    = tests/driver-generated.ts 的 cmd.simulate_tray_click 用例（托盘相邻仅此 1 条）
 export const sowS5t: SowItem[] = [
   // ─── 托盘创建（11）───
   {

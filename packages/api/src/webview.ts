@@ -834,6 +834,13 @@ interface WebviewOptions {
    * - **MacOS / Linux**: Injects a polyfill that zooms in and out with `ctrl/command` + `-/=`,
    * 20% in each step, ranging from 20% to 1000%. Requires `webview:allow-set-webview-zoom` permission
    *
+   * - **OHOS (desktop)**: Injects the same polyfill; zooms through `set_webview_zoom`, effective
+   * range 100%–400% (wry clamps ArkWeb's zoom window to `[1.0, 4.0]`). `false` disables the shortcuts
+   * through the ArkUI key intercept. ArkWeb's own Ctrl combo zoom is pinned off at webview build (`zoomControlAccess`, API 22+);
+   * on older compatible SDKs the attribute does not exist and the engine path stays on.
+   * On OHOS mobile the shortcuts are unsupported (no polyfill is injected, and the command is not
+   * registered there).
+   *
    * - **Android / iOS**: Unsupported.
    */
   zoomHotkeysEnabled?: boolean
