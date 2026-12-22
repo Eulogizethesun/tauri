@@ -112,7 +112,7 @@ $OHPM config list
 
 #### 2a. 确认版本号
 
-`native_ability/oh-package.json5` 的 `version` 是唯一权威（当前 `1.0.0-beta.11`，以源文件为准；`native_ability/CHANGELOG.md` 同步维护该版本条目）。
+`native_ability/oh-package.json5` 的 `version` 是唯一权威（当前 `1.0.0-beta.4`，以源文件为准；`native_ability/CHANGELOG.md` 同步维护该版本条目）。
 
 **版本号规则**：
 - 正式版：`1.0.0`、`1.1.0`、`2.0.0`
