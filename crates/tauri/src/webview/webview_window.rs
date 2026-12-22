@@ -535,6 +535,15 @@ impl<'a, R: Runtime, M: Manager<R>> WebviewWindowBuilder<'a, R, M> {
   }
 
   /// Whether the window will be initially focused or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time `focused` is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). To make the window persistently unfocusable, call
+  ///   [`WebviewWindow::set_focusable`] with `false` after creation. Note that
+  ///   [`WebviewWindow::set_focus`] cannot transfer a sub-window's input focus
+  ///   (it only raises the window).
   #[must_use]
   pub fn focused(mut self, focused: bool) -> Self {
     self.window_builder = self.window_builder.focused(focused);
@@ -858,6 +867,14 @@ impl<'a, R: Runtime, M: Manager<R>> WebviewWindowBuilder<'a, R, M> {
   }
 
   /// Sets the window to be initially focused.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time focus intent is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). Persistent unfocusability requires calling
+  ///   [`WebviewWindow::set_focusable`] with `false` after creation; the
+  ///   deprecated `focus()` cannot be used as a substitute.
   #[must_use]
   #[deprecated(
     since = "1.2.0",
@@ -870,6 +887,12 @@ impl<'a, R: Runtime, M: Manager<R>> WebviewWindowBuilder<'a, R, M> {
   }
 
   /// Whether the window will be focusable or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Not consumed at creation time. Call
+  ///   [`WebviewWindow::set_focusable`] at runtime for persistent focusability
+  ///   control.
   #[must_use]
   pub fn focusable(mut self, focusable: bool) -> Self {
     self.window_builder = self.window_builder.focusable(focusable);
@@ -1113,6 +1136,16 @@ impl<R: Runtime, M: Manager<R>> WebviewWindowBuilder<'_, R, M> {
   /// - **Windows**: Controls WebView2's [`IsZoomControlEnabled`](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2settings?view=webview2-winrt-1.0.2420.47#iszoomcontrolenabled) setting.
   /// - **MacOS / Linux**: Injects a polyfill that zooms in and out with `Ctrl/Cmd + [- = +]` hotkeys or mousewheel events,
   ///   20% in each step, ranging from 20% to 1000%. Requires `core:webview:allow-set-webview-zoom` permission
+  ///
+  /// - **OHOS (desktop)**: Injects the same polyfill; zooming goes through `set_webview_zoom` and is
+  ///   effectively 100%–400% (wry clamps ArkWeb's zoom window to `[1.0, 4.0]`). Main-window and
+  ///   sub-window webviews created by the builder pin ArkWeb's own combo zoom off on API 22+
+  ///   (`zoomControlAccess(false)`); below API 22 that attribute is unavailable, so the engine's
+  ///   Ctrl zoom path can stay active alongside the polyfill. When enabled the chords reach the
+  ///   polyfill, and when disabled the ArkUI key intercept consumes the Ctrl zoom chords. On
+  ///   OHOS mobile the shortcuts are unsupported: tauri injects no polyfill and registers no
+  ///   `set_webview_zoom` command there (builder-created webviews still pin the engine combo zoom
+  ///   off on API 22+).
   ///
   /// - **Android / iOS**: Unsupported.
   #[must_use]
@@ -1461,12 +1494,12 @@ impl<R: Runtime, M: Manager<R>> WebviewWindowBuilder<'_, R, M> {
   /// Sets the OHOS window kind for this window.
   ///
   /// - `UIAbility`: a window backed by its own UIAbility instance. The first one (windowId=0) reuses the
-  ///   existing container; subsequent ones start a new EntryAbility instance via
-  ///   `context.startAbility` (requires `launchType: "specified"` + AbilityStage
-  ///   `onAcceptWant` routing (tauri-window-N keys) in module.json5: the spawn
-  ///   want carries a unique `tauri_window_id`, which onAcceptWant maps to the
-  ///   `tauri-window-<id>` instance key so AMS starts a new instance; a bare
-  ///   want is routed to the main instance instead).
+  ///   existing container; subsequent ones are hosted by a fresh instance of the
+  ///   host's `independentWindowAbility` (the multiton `NativeWindowAbility`
+  ///   subclass `WindowAbility` declared in module.json5), started by
+  ///   openharmony-ability's window manager with the pending window id in the
+  ///   want. Without that declaration the request silently degrades to a
+  ///   sub-window.
   /// - `SubWindow`: Application sub-window created via `windowStage.createSubWindow`,
   ///   living inside this application's window tree (not the OS-wide floating
   ///   window type `WindowType.TYPE_FLOAT`).
@@ -1485,11 +1518,10 @@ impl<R: Runtime> WebviewWindow<R> {
   /// Returns the OHOS OS-level window ID (0 for main UIAbility window, >0 for
   /// SubWindow sub-windows / subsequent UIAbility instances).
   ///
-  /// Exposed so application code (e.g. close_all_test_windows) can call
-  /// openharmony-ability's `destroy_window(id)` to actually destroy the system
-  /// window — tao's `Window::close` is a no-op on OHOS and does not call
-  /// ArkTS `destroyWindow()`, so `WebviewWindow::close()` alone leaves the
-  /// system window visible on screen.
+  /// Exposed for diagnostics or when application code needs the raw OS-level
+  /// window id for direct openharmony-ability calls. [`Self::close`] already
+  /// runs the vetoable close chain and destroys the system window on OHOS, so
+  /// closing a window does not require extra `destroy_window` handling.
   pub fn ohos_window_id(&self) -> Option<i64> {
     self
       .window
@@ -2330,15 +2362,14 @@ impl<R: Runtime> WebviewWindow<R> {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** a `window.close()` call made by the web page itself
-  ///   (JS, delivered through ArkWeb's Web `onWindowExit` event) routes
-  ///   through the same notify-only close chain this API uses: on
-  ///   sub-windows and spawned UIAbility windows (id > 0) it also emits
-  ///   `WindowEvent::CloseRequested` and honors `prevent_close`. On the
-  ///   bootstrap main window (id 0) the page-initiated close is a no-op --
-  ///   the destroy-window bridge refuses id 0, so no close chain is
-  ///   attached there. This API (and the JS `getCurrentWindow().close()`)
-  ///   emits `WindowEvent::CloseRequested` and honors `prevent_close`.
+  /// - **OpenHarmony:** a page navigation to the `close-window.invalid`
+  ///   convention URL is handled by the runtime for sub-windows and spawned
+  ///   UIAbility windows (id > 0): it routes through the same vetoable close
+  ///   chain as this API, emitting `WindowEvent::CloseRequested` and honoring
+  ///   `prevent_close`. On the bootstrap main window (id 0) the page-initiated
+  ///   close is not intercepted. This API (and the JS
+  ///   `getCurrentWindow().close()`) emits `WindowEvent::CloseRequested` and
+  ///   honors `prevent_close`.
   pub fn close(&self) -> crate::Result<()> {
     self.window.close()
   }

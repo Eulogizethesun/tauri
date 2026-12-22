@@ -57,7 +57,7 @@ export const sowS6a: SowItem[] = [
     group: '剪贴板',
     name: '剪贴板HTML往返',
     std: ['@tauri-apps/plugin-clipboard-manager.writeHtml+readText round-trip'],
-    note: 'ohos-gap『@tauri-apps/plugin-clipboard-manager.writeHtml+readText round-trip』（writeHtml(html, altText) 后 readText 断言返回 altText——OHOS 无 readHtml，以 altText 为读回判据）',
+    note: 'ohos-gap『@tauri-apps/plugin-clipboard-manager.writeHtml+readText round-trip』（writeHtml(html, altText) 后 readText：OHOS 无 readHtml；空读先用 writeText 探针判别——探针亦空读=READ_PASTEBOARD 未授权→skip（披露），探针可读而 writeHtml 读空=写入未落地→fail；非空读回值必须包含本次唯一 marker，不要求整体等于 altText：再序列化表示也含 marker；精确文本往返由 plugins.ts 的 writeText+readText 覆盖）',
   },
   {
     id: 'S6-007',
@@ -104,7 +104,7 @@ export const sowS6a: SowItem[] = [
     std: ['@tauri-apps/plugin-clipboard-manager.writeImage(64x64)+readImage'],
     cov: ['side-replay: side.clipboard.writeImage.tiny'],
     plan: { kind: 'auto', batch: 'B' },
-    note: 'B 批已补（plugins.ts）：64×64 渐变 RGBA 往返（16KiB 过 TSFN），断 size 精确往返+四角/中心 5 采样逐字节（alpha=0 处 rgb 不判，左上角 alpha=0 设计性触发该规则）；READ_PASTEBOARD 拒绝时 honest skip（与 4×4 系同降级契约）；side『side.clipboard.writeImage.tiny』 tiny 图错误分支保留',
+    note: 'B 批已补（plugins.ts）：64×64 渐变 RGBA 往返（16KiB 过 TSFN），断 size 精确往返+四角/中心 5 采样逐字节（alpha=0 处 rgb 不判，左上角 alpha=0 设计性触发该规则）；READ_PASTEBOARD 拒绝时 honest skip（与 4×4 系同降级契约）；side『side.clipboard.writeImage.tiny』 1×1 RGBA 直写（有效 tiny 图；原 no-such-image 路径只命中缺文件错误分支且被 blind 记为 skip）',
   },
 
   // ── 对话框（9 条：8✅/1🟡）──
@@ -843,7 +843,7 @@ export const sowS6a: SowItem[] = [
     name: '测试存储生命周期',
     std: ['@tauri-apps/plugin-store.set+get+has+keys+entries+delete'],
     cov: ['driver: store.lifecycle'],
-    note: 'drv『store.lifecycle』 全生命周期（load→set→get→has→keys→values→length→entries→reload→save→delete→clear→close）；std 侧 load→CRUD→close（plugins『@tauri-apps/plugin-store.set+get+has+keys+entries+delete』，刻意不碰 Exit/Drop 路径——见 §二十三头注 defense-in-depth 说明）',
+    note: 'drv『store.lifecycle』 全生命周期（load→set→get→has→keys→values→length→entries→save→reload→delete→clear→close）；std 侧 load→CRUD→close（plugins『@tauri-apps/plugin-store.set+get+has+keys+entries+delete』，刻意不碰 Exit/Drop 路径——见 §二十三头注 defense-in-depth 说明）',
   },
   {
     id: 'S6-092',

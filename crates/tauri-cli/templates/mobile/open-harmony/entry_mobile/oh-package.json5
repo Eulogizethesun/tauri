@@ -7,6 +7,22 @@
   "license": "",
   "dependencies": {
     "@ohos-rs/ability": "file:{{{ability-har-rel}}}",
+    "@ohos-rs/ability-plugin-accessibility": "file:{{{ability-plugin-har-rel-accessibility}}}",
+    "@ohos-rs/ability-plugin-account": "file:{{{ability-plugin-har-rel-account}}}",
+    "@ohos-rs/ability-plugin-app-control": "file:{{{ability-plugin-har-rel-app-control}}}",
+    "@ohos-rs/ability-plugin-autostart": "file:{{{ability-plugin-har-rel-autostart}}}",
+    "@ohos-rs/ability-plugin-clipboard": "file:{{{ability-plugin-har-rel-clipboard}}}",
+    "@ohos-rs/ability-plugin-deep-link": "file:{{{ability-plugin-har-rel-deep-link}}}",
+    "@ohos-rs/ability-plugin-fault-injection": "file:{{{ability-plugin-har-rel-fault-injection}}}",
+    "@ohos-rs/ability-plugin-files": "file:{{{ability-plugin-har-rel-files}}}",
+    "@ohos-rs/ability-plugin-menu": "file:{{{ability-plugin-har-rel-menu}}}",
+    "@ohos-rs/ability-plugin-permission": "file:{{{ability-plugin-har-rel-permission}}}",
+    "@ohos-rs/ability-plugin-resource": "file:{{{ability-plugin-har-rel-resource}}}",
+    "@ohos-rs/ability-plugin-statusbar": "file:{{{ability-plugin-har-rel-statusbar}}}",
+    "@ohos-rs/ability-plugin-updater": "file:{{{ability-plugin-har-rel-updater}}}",
+    "@ohos-rs/ability-plugin-url": "file:{{{ability-plugin-har-rel-url}}}",
+    "@ohos-rs/ability-plugin-webview": "file:{{{ability-plugin-har-rel-webview}}}",
+    "@ohos-rs/ability-plugin-window": "file:{{{ability-plugin-har-rel-window}}}",
     "@tauri/app": "file:../tauri"
   }
 }

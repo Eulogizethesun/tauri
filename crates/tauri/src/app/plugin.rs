@@ -223,15 +223,12 @@ pub async fn set_app_theme<R: Runtime>(
       log::warn!("set_app_theme receipt channel dropped without a verdict");
       Ok(())
     }
-    // Timed out: stale-HAR / early-startup cases where no deferred
-    // completion ever arrives for THIS call. The receipt stays queued in
-    // tao until its 10s TTL is reclaimed at the head of a later drain
-    // (THEME_RECEIPT_TTL in tao's event_loop.rs — see the app.rs known
-    // boundary note), so it no longer strands indefinitely; the residual
-    // is the arrival-order pairing: a completion arriving before the TTL
-    // can still fire this already-abandoned receipt (the send lands in the
-    // dropped receiver) while the caller's own receipt starves — the root
-    // fix is a call-id on the setColorMode wire (issue #264). Keep the
+    // Timed out: no correlated completion arrived within the receipt timeout
+    // (stale bridge / early startup before the loop is up, or a stalled bridge
+    // executor). tao submits the change through `AppControlClient::set_color_mode`
+    // and the bridge client correlates the deferred ArkTS tick by request id, so
+    // an abandoned receipt cannot pair with a later call's verdict; a late
+    // completion for this call only fires the already-dropped receiver. Keep the
     // legacy fire-and-forget semantics instead of hanging the JS caller.
     Err(_) => {
       log::warn!("set_app_theme receipt timed out without a verdict");

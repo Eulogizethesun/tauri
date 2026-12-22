@@ -59,14 +59,23 @@ tauri-plugin-deep-link = { path = "../../../../plugins-workspace/plugins/deep-li
 napi-ohos = { version = "1.1" }
 napi-derive-ohos = { version = "1.1" }
 hilog = "*"
-openharmony-ability = { path = "../../../../openharmony-ability/crates/ability" }
+# api-22 is the cumulative NDK ladder (api-22 → api-20 → api-19 → api-15 → api-14):
+# all api-15-gated window/geometry/cursor branches stay enabled, and
+# `OH_WindowManager_LockCursor/UnlockCursor` (tao `set_cursor_grab`) is compiled
+# into the ability crate — without it cursor grab returns NotSupported.
+openharmony-ability = { path = "../../../../openharmony-ability/crates/ability", features = ["api-22"] }
 # OHOS print-job terminal-state events (print-state crossbeam channel → emit "ohos-print-state")
 openharmony-ability-plugin-webview = { path = "../../../../openharmony-ability/crates/plugin-webview" }
+base64 = "0.22"
 # set_ime_position_test facade call (D3.8 direct-await version)
 openharmony-ability-plugin-window = { path = "../../../../openharmony-ability/crates/plugin-window" }
+# Coverage-build fault injection (openharmony-ability #145 split it out of the
+# core ability crate into its own plugin crate + ArkTS `@ohos-rs/ability-plugin-fault-injection`).
+openharmony-ability-plugin-fault-injection = { path = "../../../../openharmony-ability/crates/plugin-fault-injection", optional = true }
 tauri-plugin-dialog = { path = "../../../../plugins-workspace/plugins/dialog" }
 tauri-plugin-single-instance = { path = "../../../../plugins-workspace/plugins/single-instance" }
-tauri-plugin-global-shortcut = { path = "../../../../plugins-workspace/plugins/global-shortcut" }
+# `api-14` links OH_Input_AddHotkeyMonitor (API 14+); the demo targets API 26.
+tauri-plugin-global-shortcut = { path = "../../../../plugins-workspace/plugins/global-shortcut", features = ["api-14"] }
 tauri-plugin-deep-link = { path = "../../../../plugins-workspace/plugins/deep-link" }
 tauri-plugin-store = { path = "../../../../plugins-workspace/plugins/store" }
 tauri-plugin-sql = { path = "../../../../plugins-workspace/plugins/sql", features = ["sqlite"] }
@@ -122,4 +131,4 @@ devtools = ["tauri/devtools"]
 cov-dump = []
 # Fault injection commands (OHOS only). Enables invoke('fault_injection_set_rule')
 # and invoke('fault_injection_clear') to inject bridge call failures for coverage.
-fault-injection = ["openharmony-ability/fault-injection"]
+fault-injection = ["dep:openharmony-ability-plugin-fault-injection"]

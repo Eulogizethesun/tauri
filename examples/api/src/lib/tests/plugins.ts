@@ -13,15 +13,31 @@ function isMissing(e: unknown): boolean {
 
 /**
  * OHOS pasteboard reads require the restricted READ_PASTEBOARD permission
- * (user_grant, signing-profile-ACL-gated). Without the grant the pasteboard
- * service rejects even the app's own just-written data and getData() resolves
- * empty, so readImage surfaces "clipboard does not contain an image" right
- * after a successful writeImage. Same degradation contract as the readText
- * round-trip test (empty read ⇒ honest skip, not a failed round-trip); with
- * the grant (and on desktop) the byte-exact assertions still hold.
+ * (user_grant, signing-profile-ACL-gated). The native clipboard client
+ * (openharmony-ability crates/plugin-clipboard) expresses the missing grant
+ * as structured shapes only:
+ *   - `ClipboardError::AuthorizationRequired` — "clipboard authorization must
+ *     be obtained by the application before read_records" (records hidden
+ *     while the board reports data);
+ *   - pasteboard permission-denied error code 201 — "Call system api failed:
+ *     201 …", surfaced through `read_native`'s wrapper;
+ *   - "clipboard does not contain an image" — the empty image snapshot the
+ *     hidden-records read produces.
+ * Do NOT match the generic "check READ_PASTEBOARD" wrapper text: `read_native`
+ * appends it to EVERY `board.data()` error, so matching it would classify real
+ * read failures as "permission denied" and skip them. All structured shapes
+ * mean "the app has no read grant" ⇒ honest skip, not a failed round-trip;
+ * with the grant (and on desktop) the byte-exact assertions still hold.
+ * Callers must match only errors raised by read calls (`writeText`/`writeImage`
+ * stay outside the try/catch below).
  */
-async function isOhosClipboardReadDenied(e: unknown): Promise<boolean> {
-  if (!String((e as Error)?.message ?? e).includes('does not contain an image')) {
+export async function isOhosClipboardReadDenied(e: unknown): Promise<boolean> {
+  const m = String((e as Error)?.message ?? e);
+  const structured =
+    m.includes('clipboard authorization must be obtained') ||
+    m.includes('Call system api failed: 201') ||
+    m.includes('does not contain an image');
+  if (!structured) {
     return false;
   }
   const { platform } = await import('@tauri-apps/plugin-os');
@@ -454,10 +470,19 @@ export const pluginTests: TestCase[] = [
       await writeText(testStr);
       if (platform() === 'ohos') {
         // OHOS: clipboard reads are permission-gated (READ_PASTEBOARD).
-        // Without the grant the bridge resolves with an empty string
-        // (known platform limitation #1) — skip honestly; with the grant
-        // the round-trip still holds.
-        const result = await readText();
+        // Without the grant the transport reports it either as an empty
+        // read (ArkTS bridge) or as the pasteboard service rejection
+        // (native transport, "…Call system api failed: 201…") — skip
+        // honestly in both shapes; with the grant the round-trip holds.
+        let result: string;
+        try {
+          result = await readText();
+        } catch (e) {
+          if (await isOhosClipboardReadDenied(e)) {
+            skip('readText denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          }
+          throw e;
+        }
         if (result === '') {
           skip('readText resolved empty (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         } else {
@@ -529,8 +554,10 @@ export const pluginTests: TestCase[] = [
       ]);
       const { Image } = await import('@tauri-apps/api/image');
       const img = await Image.new(rgba, 4, 4);
+      // writeImage stays outside the try: only read-side errors may map to the
+      // READ_PASTEBOARD skip. A write failure is a real failure.
+      await writeImage(img);
       try {
-        await writeImage(img);
         // Strong assertion: read back the image. readImage may be unimplemented
         // on OHOS (clipboard is partial) — in that case skip honestly.
         const readBack = await readImage();
@@ -539,7 +566,7 @@ export const pluginTests: TestCase[] = [
       } catch (e) {
         if (isMissing(e)) skip(`clipboard readImage not available: ${e}`);
         if (await isOhosClipboardReadDenied(e)) {
-          skip('readImage observed an empty pasteboard (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          skip('readImage denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         }
         throw e;
       }
@@ -651,8 +678,10 @@ export const pluginTests: TestCase[] = [
         }
         return '';
       };
+      // writeImage stays outside the try: only read-side errors may map to the
+      // READ_PASTEBOARD skip. A write failure is a real failure.
+      await writeImage(img);
       try {
-        await writeImage(img);
         // Two consecutive reads, NO write in between — if the ArkTS finally
         // { pm?.release() } poisoned the pasteboard entry, read #2 would fail
         // or diverge from read #1.
@@ -680,7 +709,7 @@ export const pluginTests: TestCase[] = [
       } catch (e) {
         if (isMissing(e)) skip(`clipboard readImage not available: ${e}`);
         if (await isOhosClipboardReadDenied(e)) {
-          skip('readImage observed an empty pasteboard (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          skip('readImage denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         }
         throw e;
       }
@@ -713,8 +742,10 @@ export const pluginTests: TestCase[] = [
       }
       const { Image } = await import('@tauri-apps/api/image');
       const img = await Image.new(rgba, SIZE, SIZE);
+      // writeImage stays outside the try: only read-side errors may map to the
+      // READ_PASTEBOARD skip. A write failure is a real failure.
+      await writeImage(img);
       try {
-        await writeImage(img);
         const readBack = await readImage();
         if (!readBack) throw new Error('readImage() resolved null/undefined (ArkTS reject swallowed by bridge?)');
         assert(readBack.width === SIZE && readBack.height === SIZE, `size should round-trip ${SIZE}x${SIZE}, got ${readBack.width}x${readBack.height}`);
@@ -734,7 +765,7 @@ export const pluginTests: TestCase[] = [
       } catch (e) {
         if (isMissing(e)) skip(`clipboard readImage not available: ${e}`);
         if (await isOhosClipboardReadDenied(e)) {
-          skip('readImage observed an empty pasteboard (READ_PASTEBOARD not granted) — known OHOS platform limitation');
+          skip('readImage denied (READ_PASTEBOARD not granted) — known OHOS platform limitation');
         }
         throw e;
       }
