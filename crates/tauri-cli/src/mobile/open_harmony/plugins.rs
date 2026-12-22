@@ -1486,6 +1486,35 @@ const REMOVED_BRIDGE_PLUGIN_FACTORIES: &[&str] = &[
 /// (factory bindings move to their split packages, keeping any `as` alias).
 fn sync_bridge_plugin_factories(lines: &mut Vec<String>, entry_module: &str) {
   let initial_imports = collect_import_statements(lines);
+
+  // The fork's aggregate `@ylong-rs/ohrs-ability` HAR ships `allBridgePlugins`
+  // covering every bridge plugin it contains; the generated EntryAbility
+  // imports it and assigns `bridgePlugins = allBridgePlugins`, so there is no
+  // per-package factory list to backfill or migrate.
+  let aggregate_stmts: Vec<ImportStatement> = initial_imports
+    .iter()
+    .filter(|stmt| stmt.module.as_deref() == Some("@ylong-rs/ohrs-ability"))
+    .cloned()
+    .collect();
+  if !aggregate_stmts.is_empty() {
+    let imports_all_bridge_plugins = aggregate_stmts.iter().any(|stmt| {
+      stmt.named_specs.iter().any(|spec| {
+        let (imported, local) = spec_names(spec);
+        imported == "allBridgePlugins" || local == "allBridgePlugins"
+      })
+    });
+    let uses_aggregate = code_shapes(lines)
+      .iter()
+      .any(|code| is_legacy_aggregate_code(code));
+    if imports_all_bridge_plugins && uses_aggregate {
+      return;
+    }
+    log::warn!(
+      "{entry_module}/EntryAbility.ets imports '@ylong-rs/ohrs-ability' but does not assign `bridgePlugins = allBridgePlugins`; skipping bridge plugin sync — re-run `tauri ohos init` to regenerate"
+    );
+    return;
+  }
+
   let core_stmts: Vec<ImportStatement> = initial_imports
     .iter()
     .filter(|stmt| stmt.module.as_deref() == Some("@ohos-rs/ability"))
@@ -2957,6 +2986,23 @@ mod tests {
     );
     lines.extend(["  ]".to_string(), "}".to_string()]);
     lines
+  }
+
+  #[test]
+  fn aggregate_ylong_import_is_left_untouched() {
+    let mut lines = vec![
+      "import {".to_string(),
+      "  NativeAbility,".to_string(),
+      "  allBridgePlugins,".to_string(),
+      "} from '@ylong-rs/ohrs-ability'".to_string(),
+      String::new(),
+      "export default class EntryAbility extends NativeAbility {".to_string(),
+      "  public bridgePlugins = allBridgePlugins".to_string(),
+      "}".to_string(),
+    ];
+    let before = lines.clone();
+    sync_bridge_plugin_factories(&mut lines, "entry_mobile");
+    assert_eq!(lines, before);
   }
 
   #[test]
