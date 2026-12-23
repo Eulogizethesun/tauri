@@ -38,77 +38,77 @@ ArkTS 改动后一律清 `oh_modules` + CompileArkTS 缓存重建（R6）。
 
 ### 1.1 ArkTS 会话与主指针
 
-- [ ] 1.1 `AbilityStageRegistry`：新增 `primaryWindowId` 与 `getPrimaryWindowId/Stage/Context/Window`；
+- [x] 1.1 `AbilityStageRegistry`：新增 `primaryWindowId` 与 `getPrimaryWindowId/Stage/Context/Window`；
       `unregisterStage(0, ...)` 提升存活已绑定独立 stage（优先聚焦，否则最小 id）；
       primary 独立 stage 销毁时重选；`getStage/Context(0)` 语义保持
-- [ ] 1.2 `WindowManager`：primary 访问器；`context` 随 primary 更新；
+- [x] 1.2 `WindowManager`：primary 访问器；`context` 随 primary 更新；
       `hasLiveUIAbilityWindows()`/`hasLiveUIAbilityWindowsExcluding(id)`/`promotePrimaryStage(id)`；
       `getAbilityContext(0)` 回退 primary；`getPrimaryWindow()`；`registerUIAbilityStage(0,...)` 重置
       primary=0
-- [ ] 1.3 `ProcessInitializer`：`rebindPrimaryContext(module, context, stage)`；
+- [x] 1.3 `ProcessInitializer`：`rebindPrimaryContext(module, context, stage)`；
       `createSubWindowForModule` 使用当前映射；交接时不清 `lifecycleByModule`
-- [ ] 1.4 `ManagedWindowCreator`：`launchContext`/`ownerStage` 取 `ownerContext ?? primaryContext ??
+- [x] 1.4 `ManagedWindowCreator`：`launchContext`/`ownerStage` 取 `ownerContext ?? primaryContext ??
       getStageContext(0) ?? fallback`
-- [ ] 1.5 `BridgeHostRegistry`：`rebindPrimary(sessionId, windowId, context, stage)`、
+- [x] 1.5 `BridgeHostRegistry`：`rebindPrimary(sessionId, windowId, context, stage)`、
       `getPrimaryWindowId`；`beginClosing` 仅最终 teardown/显式退出调用；
       `teardownSessionIfEmpty`/协调器（幂等）
-- [ ] 1.6 `BridgeSessionHost`：`abilityContext` 可变/getter；`rebindPrimary`（更新 context +
+- [x] 1.6 `BridgeSessionHost`：`abilityContext` 可变/getter；`rebindPrimary`（更新 context +
       windowStage，按序投递 `window-stage-create` / `ui-context-ready`）；
       `getWindowForPlugin` 无组件时回退 `WindowManager.getPrimaryWindow()`；
       `getWindowStageForPlugin` 返回当前 primary stage
-- [ ] 1.7 `BridgeContexts`：`BaseBridgePluginContext.abilityContext` 动态 getter（委托 host）；
+- [x] 1.7 `BridgeContexts`：`BaseBridgePluginContext.abilityContext` 动态 getter（委托 host）；
       `getWindowStage()`/`getWindow()` 动态
-- [ ] 1.8 `NativeAbility.onDestroy`：`hasSurvivors` 判定（入队前 + 执行时各一次）；
+- [x] 1.8 `NativeAbility.onDestroy`：`hasSurvivors` 判定（入队前 + 执行时各一次）；
       交接路径 `handoffSession`（清主 stage → rebindPrimary → 通知 Rust promote → 只清本实例字段）；
       最终 teardown 路径保持现有语义；移除无条件 `terminateIndependentAbilityWindows`
-- [ ] 1.9 `NativeAbility.onWindowStageDestroy` + `destroyMainWindowStageForHandoff`：
+- [x] 1.9 `NativeAbility.onWindowStageDestroy` + `destroyMainWindowStageForHandoff`：
       `onWindowStageDestroy` 同步检查 `hasLiveUIAbilityWindowsExcluding(0)` → 置 `handoffPending`
       且不 enqueue `destroyWindowStageIfActive`；`handoffSession` 为 `onWindowStageDestroy(0)` 唯一
       调用方；交接路径只 `clearWindowStage` + `onWindowStageDestroy(0)`，不调 `disposeAllRenders`
-- [ ] 1.10 `DefaultXComponent`/derive：新增 `dispose_window_render(window_id)` NAPI；交接兜底调
+- [x] 1.10 `DefaultXComponent`/derive：新增 `dispose_window_render(window_id)` NAPI；交接兜底调
       `dispose_window_render(0)`；确认主组件 `releaseAttachment` 只释放自身 renderOwner；
       `BridgeSessionHost.detachComponent` 加 owner/generation epoch（交接时同步 claim/invalidate
       主组件，迟到 detach 为 no-op）；`rebindPrimary` 同时恢复 `uiContextReady` 与
       `uiContextLifecycleReady`
-- [ ] 1.11 `NativeWindowAbility`：`onDestroy`/`onWindowStageDestroy` 后调用
+- [x] 1.11 `NativeWindowAbility`：`onDestroy`/`onWindowStageDestroy` 后调用
       `SessionTeardown.maybeFinalize()`（无存活 stage 时最终 teardown：`onAbilityDestroy` +
       `ability-destroy` + `releaseModuleBridges` + `forgetLifecycle` + 清 storage + dispose）；
       primary 独立 stage 销毁时重选 primary
-- [ ] 1.12 `createBridgeBindings` 的 `createSubWindow` 改**会话级静态分派**（D7 强制）：
+- [x] 1.12 `createBridgeBindings` 的 `createSubWindow` 改**会话级静态分派**（D7 强制）：
       `BridgeHostRegistry` 按 `(sessionId, moduleName)` 查活跃会话（`isSessionActive`）并调用会话级
       coordinator；不依赖旧 `NativeAbility` 闭包，不重跑 `module.init`（R4/OQ7 关闭）
-- [ ] 1.13 `type.ets`：`OhosWindowStageEventCallback` 增加 `onPrimaryStagePromoted` 类型
-- [ ] 1.14 `AppControlPlugin`：新增 `close-ability` action（目标主/primary context，setTimeout(0)
+- [x] 1.13 `type.ets`：`OhosWindowStageEventCallback` 增加 `onPrimaryStagePromoted` 类型
+- [x] 1.14 `AppControlPlugin`：新增 `close-ability` action（目标主/primary context，setTimeout(0)
       `terminateSelf`，不扫尾）；`terminate` 改 `terminateAllAbilityWindows()` + primary
       `terminateSelf`；`restart/hide/show/set-color-mode` 使用 primary context
-- [ ] 1.15 `WindowManager.terminateAllAbilityWindows()`：先终止非 primary stage，再 terminateSelf
+- [x] 1.15 `WindowManager.terminateAllAbilityWindows()`：先终止非 primary stage，再 terminateSelf
       primary；超时（1500ms）/失败日志；与 `close-ability` 共用同一
       `terminatingAbilityWindows: Set<number>` 防重入守卫（加入/跳过规则一致）
 
 ### 1.2 Rust（crates/ability / derive / plugin-app-control）
 
-- [ ] 1.16 `lifecycle.rs`：新增 `on_primary_stage_promoted(window_id, native_window_id) -> bool`；
+- [x] 1.16 `lifecycle.rs`：新增 `on_primary_stage_promoted(window_id, native_window_id) -> bool`；
       派发具体事件 `PluginLifecycleEvent::PrimaryStagePromoted`（= `WindowStageCreated` +
       `UiContextReady` 语义，不合成 `AbilityCreated`，不重置 `session_active`/`session_claimed`/
       插件激活状态，不 emit `Event::WindowCreate`/`Event::Destroy`）；顺序 destroy → create →
       ui-context-ready；ArkTS 唯一调用点 = `handoffSession` 第 3 步 `rebindPrimary` 之后；鼠标观察
       绑定到 `window_id`；核对 `on_window_stage_create` 的 `observe_window_mouse(0, ...)` 是否需要
       参数化
-- [ ] 1.17 `session.rs`/`registry.rs`：确认主 Ability 销毁交接不触发 `release_bridge_session`/
+- [x] 1.17 `session.rs`/`registry.rs`：确认主 Ability 销毁交接不触发 `release_bridge_session`/
       `AbilityDestroyed`/`close_active_bridge_runtime`；`WindowStageDestroyed` 只清
       `readiness.window_stage/ui_context`、不重置插件 `activated`；`PrimaryStagePromoted` 恢复
       readiness 后 `dispatch_main_thread_event`/`invokeSync` 可用；`clearWindowStage` 不通知 Rust
       生命周期（Rust `WindowStageDestroyed` 仅来自 `onWindowStageDestroy(0)`）
-- [ ] 1.18 `plugin-app-control`：`close-ability` 请求/响应类型与 `AppControlExt` 方法；
+- [x] 1.18 `plugin-app-control`：`close-ability` 请求/响应类型与 `AppControlExt` 方法；
       `terminate` 语义/文档更新（进程级退出）
-- [ ] 1.19 derive：`dispose_window_render(window_id)` 生成函数（按 `ROOT_NODES` window_id 释放 +
+- [x] 1.19 derive：`dispose_window_render(window_id)` 生成函数（按 `ROOT_NODES` window_id 释放 +
       `release_render(owner)`）
-- [ ] 1.20 Rust 单测：promotion 后 readiness/session_active/事件序列；最终 teardown 幂等；
+- [x] 1.20 Rust 单测：promotion 后 readiness/session_active/事件序列；最终 teardown 幂等；
       close-ability/terminate 请求；`dispose_window_render` 只删目标窗口
-- [ ] 1.21 ArkTS LocalUnit 单测：交接保留会话、primary 切换/重选、动态 context/stage、最终
+- [x] 1.21 ArkTS LocalUnit 单测：交接保留会话、primary 切换/重选、动态 context/stage、最终
       teardown 幂等、terminateAll 顺序、重启检测；更新既有 1:1 独占测试
-- [ ] 1.22 最小设备验证（可用临时命令触发主 Ability terminate）：B-1/B-2/B-4/B-7 的会话存续面
-      （白屏/交互/新建窗口/显式退出）
+- [x] 1.22 最小设备验证（可用临时命令触发主 Ability terminate）：B-1/B-2/B-4/B-7 的会话存续面
+      （白屏/交互/新建窗口/显式退出；12-23 真机 B-1/B-2/B-4/B-7 全过）
 
 ## 2. Phase 2 — tauri-runtime-wry 关窗/退出拆分 + tao 按需
 
