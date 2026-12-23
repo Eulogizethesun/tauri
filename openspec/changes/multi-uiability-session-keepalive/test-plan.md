@@ -25,13 +25,16 @@
 | P0-8 | 存活窗口 `windowWillClose`/`onPrepareToTerminate` | 是否仍触发 |
 | P0-9 | 重复 3 次（含冷启动） | 最小存活时长；结论 GO/CONDITIONAL/NO-GO 写入 design §11 |
 
+> 2026-12-23 已执行（2in1 3QC0124C03000791，API 26，3 轮冷启动）：结论 **GO**，P0-1..P0-9 结果与
+> hilog 摘录见 design.md §11。
+
 ## 2. 单元测试矩阵
 
 | 层 | 文件/模块 | 用例 |
 |---|---|---|
-| ArkTS | `native_ability/src/test/LocalUnit.test.ets` | 主销毁+存活 stage → 会话未 closing/dispose、primary 提升、context/stage 重绑、插件生命周期 destroy→create 顺序；最后 stage 销毁 → 最终 teardown 一次（幂等）；primary 独立 stage 销毁 → primary 重选；terminateAll 顺序与超时；活跃会话检测不重复 prepare/init；既有独占测试更新 |
-| Rust | `crates/ability`（registry/session/lifecycle/derive） | `on_primary_stage_promoted` 恢复 readiness、`session_active` 保持、不派发 `AbilityDestroyed`/`Event::Destroy`、`Event::WindowDestroy{0}` 一次；最终 `on_ability_destroy` 关闭 runtime；`dispose_window_render(0)` 只删 window 0；close-ability/terminate 请求解析；registry 生命周期重放 |
-| tauri | `crates/tauri-runtime-wry` | `ohos_close_action` 决策表；主窗口关+其他窗口：无 ExitRequested/exit_state/ControlFlow::Exit、close-ability 调用、Destroyed 一次；最后窗口（主/独立）ExitRequested + prevent_exit；系统 WindowDestroy 主窗口+其他窗口：移除 store/registry、Destroyed、不退出；`ohos_all_closed_exit_predicate` 兜底 |
+| ArkTS | `native_ability/src/test/LocalUnit.test.ets` | 主销毁+存活 stage → 会话未 closing/dispose、primary 提升、context/stage 重绑、插件生命周期 destroy→create 顺序；`onWindowStageDestroy` 置 `handoffPending` 不 enqueue `destroyWindowStageIfActive`、`onWindowStageDestroy(0)` 只调一次；`rebindPrimary` 后 `uiContextReady`/`uiContextLifecycleReady` 恢复、迟到 `detachComponent` 因 epoch 为 no-op；最后 stage 销毁 → 最终 teardown 一次（幂等）；primary 独立 stage 销毁 → primary 重选；terminateAll 顺序与超时、与 `close-ability` 共享守卫；活跃会话检测在 `publishStorage`/`WindowManager.init` 前早退、不重复 prepare/init；既有独占测试更新 |
+| Rust | `crates/ability`（registry/session/lifecycle/derive） | `on_primary_stage_promoted` → `PrimaryStagePromoted`（destroy→create→ui-context-ready）恢复 readiness、`session_active` 保持、`WindowStageDestroyed` 不重置插件 `activated`、不派发 `AbilityDestroyed`/`Event::Destroy`、`Event::WindowDestroy{0}` 一次；最终 `on_ability_destroy` 关闭 runtime；`dispose_window_render(0)` 只删 window 0；close-ability/terminate 请求解析；registry 生命周期重放；`createSubWindow` 会话级静态分派（旧 Ability 实例销毁后仍可用） |
+| tauri | `crates/tauri-runtime-wry` | `ohos_close_action` 决策表；`other_live_windows` 不计 Float/SubWindow（主+Float-only → `ExitGate`）；主窗口关+其他窗口：无 ExitRequested/exit_state/ControlFlow::Exit、close-ability 调用、Destroyed 一次；pending 异步失败按 `attempt_id`/截止时间/`close-ability-failed` 清除；最后窗口（主/独立）ExitRequested + prevent_exit；系统 WindowDestroy 主窗口+其他窗口经 `on_close_requested_ohos`/`on_window_close_ohos`：移除 store/registry、Destroyed、不退出；`ohos_all_closed_exit_predicate` 兜底 |
 
 ## 3. 设备集成用例
 

@@ -28,9 +28,12 @@ UIAbility 实例继续存活。方案 B 要求 Tauri 应用也满足：
 `ohos_dispatch_close_ohos` 对「registry main 且 OS window id == 0」走
 `ohos_main_window_close_gate` → `ExitRequested` → `ohos_exit_gate_decision`
 → `TeardownAndExit` → 移除 store/registry、派发 `Destroyed`、`exit_state=true`、
-`ControlFlow::Exit` → tao `run_return` 末尾 `app.terminate(&env, 0)` → Rust
+`ControlFlow::Exit` → tao 在每个 `MainEvent` 派发结束时（`p.exit` 已置位）先
+`dispatch_loop_destroyed_once`（`RunEvent::Exit` 先于 `app.terminate` 触发）再
+`app.terminate(&env, 0)`（失败重试；`tao/src/platform_impl/ohos/event_loop.rs:1963-1995`）→ Rust
 `AppControlExt::terminate` → `AppControlPlugin.ets` terminate（方案 A 会先
 `WindowManager.terminateIndependentAbilityWindows()`）→ `ctx.terminateSelf()`（主 Ability）。
+注意：显式退出时 `RunEvent::Exit` 会先于 `terminateAllAbilityWindows` 的终止动作发生。
 
 **主 Ability 销毁 = 会话销毁**（`openharmony-ability` ArkTS + Rust）：
 `NativeAbility.onDestroy` 无条件执行
@@ -157,7 +160,7 @@ Ability 实例」改为「至少一个 UIAbility 实例存活」**；同时把�
 |---|---|---|---|
 | 主窗口关闭，且还有其他存活窗口 | 主 Ability `terminateSelf()`（close-ability 动作） | 会话存续，主指针提升到存活 stage | `Destroyed`（主窗口）；**不** `ExitRequested`；**不** `ControlFlow::Exit` |
 | 任意非最后独立窗口关闭 | 该 Ability `terminateSelf()`（现有 destroy-window 路径） | 会话存续 | `Destroyed`；不退出 |
-| 最后一个窗口关闭（任意类型） | 退出 gate → `ExitRequested`（可被 `prevent_exit` 否决）→ 退出链终止全部 | 会话最终 teardown，进程退出 | `ExitRequested` → `ControlFlow::Exit` → `Exit` → `LoopDestroyed` |
+| 最后一个存活的 UIAbility 根窗口关闭（主或独立；仅剩主 + Float 子窗口时关闭主窗口也属此类） | 退出 gate → `ExitRequested`（可被 `prevent_exit` 否决）→ 退出链终止全部 | 会话最终 teardown，进程退出 | `ExitRequested` → `ControlFlow::Exit` → `Exit` → `LoopDestroyed` |
 | 显式退出（`app.exit`/`request_exit`/托盘退出） | 终止全部 UIAbility 窗口 + 主/提升上下文 `terminateSelf()` | 会话最终 teardown，进程退出 | 现有 `ExitRequested{code}` 路径 |
 | 系统主动销毁（任务栏/Dock 关闭、AMS 回收、`onPrepareToTerminate`） | 系统决定；若只销毁主 Ability 且存活窗口在 → 按交接处理；若全部销毁 → 最终 teardown | 见 D3/D7 | 按现有系统回调 |
 
@@ -174,9 +177,14 @@ Ability 实例」改为「至少一个 UIAbility 实例存活」**；同时把�
    runtime-wry `on_window_close_ohos`（pending close 回环）→ 移除主窗口 store/registry、派发
    `Destroyed`；`windows` 非空 → `ohos_all_closed_exit_predicate` 返回 `Noop`。
 5. 存活窗口继续运行；主指针已提升（D4）；Rust readiness 已重新武装（D7）。
-6. 若 `terminateSelf` 失败（窗口仍在）：清除 pending close 并记录日志（错误不吞；下一次关闭可重试）。
+6. `terminateSelf` 失败处理：同步失败（桥接不可用等）→ 立即移除 pending close 并 warn（窗口保持，
+   可重试）；异步失败（`terminateSelf()` reject / 窗口仍在）→ `ohos_pending_close` 条目带
+   `attempt_id` + 截止时间（如 5s），到期由下一次 CloseRequested 或定时器清除（仿照
+   `ohos_clear_failed_destroy_guards`，`tauri-runtime-wry/src/lib.rs:5817-5827`），或 ArkTS 回发
+   `close-ability-failed` 事件清除 pending；避免陈旧 pending 把下一次用户关闭误判为销毁回环
+   （`lib.rs:5902-5955`、`6174-6240`）。
 
-**最后窗口关闭流程**：复用现有 gate 决策，但「last window」判定泛化到任意窗口类型（D8）。若最后
+**最后窗口关闭流程**：复用现有 gate 决策，但「last window」判定泛化到任意存活的 UIAbility 根窗口（D8）。若最后
 窗口是独立 UIAbility 窗口，先派发 `ExitRequested`（可 prevent），未阻止则走退出链终止全部实例。
 
 ### D2 Phase 0 — 平台可行性真机门禁（Go/No-Go，先于任何产品改动）
@@ -216,6 +224,11 @@ Ability 实例」改为「至少一个 UIAbility 实例存活」**；同时把�
 
 **参与者定义**：`WindowManager.stages` 中仍存活的 UIAbility stage（主 id 0 或独立 id > 0，且不在
 `terminatingAbilityWindows`/销毁流程中）。Float 子窗口不独立构成参与者（依附于所属 UIAbility）。
+**存活性判定唯一定义**：`hasLiveUIAbilityWindows*`（ArkTS）与 runtime `other_live_windows`（D8）都只
+统计**存活的 UIAbility 根窗口**；Float/SubWindow 子窗口是所属 UIAbility 的附属，不计入。所属
+UIAbility stage 终止时，系统一并销毁其 Float 子窗口（每个子窗口各自收到 `WindowDestroy` →
+runtime 清理 store/registry 并派发一次 `Destroyed`）。仅剩主窗口 + Float 子窗口时关闭主窗口 →
+无存活独立 UIAbility stage → 最终 teardown / `ExitGate`（两侧判定一致）。
 
 **`NativeAbility.onDestroy` 分流**：
 ```
@@ -230,6 +243,22 @@ onDestroy():
 ```
 注意：`hasSurvivors` 在 enqueue 执行时**再次检查**（异步队列期间存活窗口可能已关闭）。
 
+**`onWindowStageDestroy` 与交接的先后（系统先调 `onWindowStageDestroy` 再调 `onDestroy`）**：
+当前 `NativeAbility.onWindowStageDestroy()`（`NativeAbility.ets:633-658`）同步递增
+`windowStageGeneration`、调用 `BridgeHostRegistry.invalidateWindowStage`（同步置
+`uiContextReady/windowStageReady=false` 并 `cancelCallsWithMissingContext()`，
+`BridgeSessionHost.ets:440-453`），随后 enqueue `destroyWindowStageIfActive`
+（`NativeAbility.ets:660-681`：`clearWindowStage` + 进程级 `disposeAllRenders()` +
+`lifecycle.windowStageEventCallback.onWindowStageDestroy(MAIN_WINDOW_ID)`）。该 queued op 会先于
+`onDestroy` enqueue 的交接 op 执行。方案 B 改动：
+- `onWindowStageDestroy` 同步检查 `WindowManager.hasLiveUIAbilityWindowsExcluding(0)`：存在存活独立
+  stage → 置 `handoffPending = true`，**不** enqueue `destroyWindowStageIfActive`（同步 invalidate
+  与主组件释放照常）；无存活 → 走现有路径。
+- `handoffSession` 是 `onWindowStageDestroy(0)`（Rust `on_window_stage_destroy(0)`）的唯一调用方；
+  `destroyMainWindowStageForHandoff()` 只做 `clearWindowStage` + `onWindowStageDestroy(0)`，
+  绝不调用进程级 `disposeAllRenders()`（HC-6）。
+- `rebindPrimary` 必须同时恢复 `uiContextReady` 与 `uiContextLifecycleReady`（抵消 invalidate 的置 false）。
+
 **`handoffSession(sessionId)` 步骤（按序）**：
 1. 选择提升目标 `survivor`：优先当前聚焦且存活的独立 stage；否则按 windowId 升序第一个存活 stage
    （确定性）。`WindowManager.promotePrimaryStage(survivorId)`（D4）。
@@ -237,8 +266,9 @@ onDestroy():
    - 主组件 `DefaultXComponent` 正常销毁（ArkUI 回收页面时 `releaseAttachment` →
      `disposeRender(mainRenderOwner)` + `BridgeHostRegistry.detachComponent`）；兜底按 window 0
      清理 render owner（D6）。
-   - `BridgeHostRegistry.clearWindowStage(sessionId, module)`（向 ArkTS 插件投递
-     `ui-context-destroy` + `window-stage-destroy`；不置 `closing`）。
+   - `BridgeHostRegistry.clearWindowStage(sessionId, module)`（`BridgeSessionHost.ets:400-438`：
+     仅在主组件已被 claim 时投递 `ui-context-destroy`；始终向 ArkTS 插件投递
+     `window-stage-destroy`；**不**通知 Rust 生命周期；不置 `closing`）。
    - `lifecycle.windowStageEventCallback.onWindowStageDestroy(MAIN_WINDOW_ID)`（Rust
      `on_window_stage_destroy(0)` → `WindowStageDestroyed` + `Event::WindowDestroy{0}`，tao 驱动
      主窗口 Destroyed）。
@@ -341,13 +371,16 @@ primary 独立 stage，`AbilityStageRegistry` 需重新选择 primary（D4）。
   - `getWindowForPlugin()` / 组件 window 解析：`componentHost` 无活跃组件（主窗口已销毁）时回退
     到 `WindowManager.getPrimaryWindow()`；有活跃组件时保持组件 window（兼容主窗口期行为）。
   - `uiContextReady` 在交接后：survivor 窗口有自己的 UIContext 与 component roots（独立窗口
-    模式未走 `attachComponent`），ArkTS 侧将 `uiContextReady` 置 true 并在
-    `rebindPrimary` 中投递 `ui-context-ready` 生命周期（或保持语义等价的
-    `window-stage-create` + `ui-context-ready` 序列），确保 `requires: ["ui-context"]` 插件可继续
-    被调用；Rust 侧对应 `on_primary_stage_promoted`（D7）。
-  - `attachComponent`/`detachComponent`：主组件销毁（`detachComponent`）触发
-    `ui-context-destroy` + Rust `notifyRustLifecycle("ui-context-destroy")`；在交接序列中，此事件
-    先于 promotion 发生，随后 promotion 重新置 ready，顺序不可颠倒（由 `lifecycleQueue` 串行化）。
+    模式未走 `attachComponent`），`rebindPrimary` 在 lifecycleQueue 内按序投递
+    `window-stage-create` → `ui-context-ready`，并将 `uiContextReady = true`、
+    `uiContextLifecycleReady = true`（抵消 `onWindowStageDestroy` 同步 invalidate 的置 false）；
+    确保 `requires: ["ui-context"]` 插件可继续被调用；Rust 侧对应 `on_primary_stage_promoted`（D7）。
+  - `attachComponent`/`detachComponent`：主组件销毁（`detachComponent`，`BridgeSessionHost.ets:294-337`）
+    同步置 `uiContextReady = false`、投递 `ui-context-destroy`、调用
+    `notifyRustLifecycle("ui-context-destroy")`。ArkUI 页面回收时机不保证早于交接 op，故
+    `detachComponent` 必须带 owner/generation epoch 校验（交接时同步 claim/invalidate 主组件，
+    类似 `invalidateWindowStage`，`BridgeSessionHost.ets:440-453`）：迟到的旧主组件 detach 成为
+    no-op，不得在 `rebindPrimary` 之后把 readiness 翻回 false。
 - `BridgeContexts.ets`：
   - `BaseBridgePluginContext.abilityContext` 改为 getter（委托 host 当前 primary context）；或
     在 `BridgeCallContextImpl` 每次调用时读取 host 当前 context。
@@ -390,16 +423,25 @@ primary 独立 stage，`AbilityStageRegistry` 需重新选择 primary（D4）。
   ability-destroy`、`BridgeHostRegistry.dispose`。
 - **主窗口 stage 销毁仍调用**：`lifecycle.windowStageEventCallback.onWindowStageDestroy(0)` →
   `dispatch_window_stage_destroyed(0)`（现有：清 0 号几何缓存、`WindowStageDestroyed`、
-  `Event::WindowDestroy{0}`）。注意 Rust `dispatch_lifecycle(WindowStageDestroyed)` 会清
-  `readiness.window_stage/ui_context` 并投递给 Rust 插件；这是可接受且必要的「主窗口已销毁」信号。
-- **新增 NAPI 生命周期回调** `on_primary_stage_promoted(window_id: i64, native_window_id: Option<i32>) -> bool`
-  （`lifecycle.rs` 的 `OhosWindowStageEventCallback` 增加字段，ArkTS `ApplicationLifecycle` 类型
-  同步）：
-  - 调用 `dispatch_plugin_lifecycle(PluginLifecycleEvent::WindowStageCreated)` 并重新置
-    ui_context 就绪（或在 registry 增加 `PrimaryStagePromoted` 事件，等价于
-    `UiContextReady` + `WindowStageCreated`，不合成 `AbilityCreated`，不重置 `session_active`/
-    `session_claimed`/插件激活历史；Rust 插件若已因 `WindowStageDestroyed` 失活则按
-    `dispatch_lifecycle` 现有逻辑在 readiness 满足后重放 `lifecycle_history` 激活）。
+  `Event::WindowDestroy{0}`）。Rust `dispatch_lifecycle(WindowStageDestroyed)`
+  （`crates/ability/src/bridge/registry.rs:253-334`）只清 `readiness.window_stage/ui_context`，
+  **不**重置插件 `activated`（只有 `AbilityCreated` `:256-261` / `AbilityDestroyed` `:312-317`
+  会重置）；这是可接受且必要的「主窗口已销毁」信号。注意 ArkTS `clearWindowStage`
+  （`BridgeSessionHost.ets:400-438`）只通知 ArkTS 插件（`window-stage-destroy`），**不**通知 Rust
+  生命周期——Rust 侧 `WindowStageDestroyed` 只来自 `onWindowStageDestroy(0)`。
+- **新增具体事件 `PluginLifecycleEvent::PrimaryStagePromoted`**（`crates/ability/src/bridge/registry.rs`
+  与 ArkTS 类型同步；语义 = `WindowStageCreated` + `UiContextReady`，不合成 `AbilityCreated`，
+  不重置 `session_active`/`session_claimed`/插件激活状态，不重放 `lifecycle_history` 重置）：
+  - ArkTS 唯一调用点：`handoffSession` 第 3 步 `rebindPrimary` 之后（经 `lifecycleQueue` 串行投递）。
+  - 顺序固定为 **destroy → create → ui-context-ready**：① 交接前 `onWindowStageDestroy(0)` 已发
+    `WindowStageDestroyed`（清 0 号 readiness）；② `rebindPrimary` 投递 `window-stage-create`
+    （`WindowStageCreated` 语义：置 `readiness.window_stage=true`）；③ 再投递 `ui-context-ready`
+    （置 `readiness.ui_context=true`）。`dispatch_main_thread_event`（`registry.rs:219-245`）与
+    `invokeSync`（`BridgeSessionHost.ets:517-551`）要求 `ability`/`window_stage`/`ui_context` 均
+    就绪，故 ③ 完成前不得放行插件调用。
+  - 新增 NAPI 回调 `on_primary_stage_promoted(window_id: i64, native_window_id: Option<i32>) -> bool`
+    （`lifecycle.rs` 的 `OhosWindowStageEventCallback` 增加字段，ArkTS `ApplicationLifecycle` 类型
+    同步）。
   - 重新绑定鼠标观察：`observe_window_mouse(window_id, native_window_id)`（替换/扩展当前
     `on_window_stage_create` 硬编码 `observe_window_mouse(0, native_window_id)`；现有
     `on_window_stage_create` 是否也参数化见改动清单）。
@@ -419,17 +461,16 @@ primary 独立 stage，`AbilityStageRegistry` 需重新选择 primary（D4）。
   两条路径幂等（`release_bridge_session` owner 匹配；`on_ability_destroy` 已有 `session_active`
   守卫）。
 - **`window_creation` / waker / `OHOS_MAIN_THREAD_ENV`**：均进程级静态，不随主 Ability 销毁清空；
-  存活窗口新建 Float/独立窗口继续使用（`NativeModuleLoader` 缓存 module 对象仍在，但
-  `createBridgeBindings` 的闭包属于旧 `NativeAbility` 实例——见风险 R4：交接后新建窗口的
-  `createSubWindow` 绑定必须改由会话级 coordinator 提供，而非旧 Ability 实例）。
-  **必须修正**：`BridgeBindings.createSubWindow` 当前闭包检查
-  `this.acceptingLifecycle / this.bridgeSessionId / this.abilityGeneration`；主 Ability 销毁后
-  该闭包失效 → 存活窗口调用 `createSubWindow` 会被判 stale。方案：把 createSubWindow 绑定移到
-  `BridgeHostRegistry`/会话级（sessionId + moduleName + windowIdBase 不变，生命周期检查改为
-  「session active」），`NativeAbility` 仅负责初始化与 teardown；或交接时通过新 API
-  `BridgeHostRegistry.rebindBindings(sessionId, ...)` 更新模块持有的回调（Rust 侧持有的是
-  NAPI 函数引用，需确认是否可更新；若不可更新，Rust 回调应改为经静态/会话注册表分派而非捕获
-  旧 Ability 闭包——列入改动清单）。
+  存活窗口新建 Float/独立窗口继续使用（`NativeModuleLoader` 缓存 module 对象仍在）。
+  **强制方案（Phase 1 必做，不再是开放问题）**：`BridgeBindings.createSubWindow` 当前闭包检查
+  `this.acceptingLifecycle / this.bridgeSessionId / this.abilityGeneration`
+  （`NativeAbility.ets:416-486`，stale 检查 `:455-459`）；`onDestroy` 置 `acceptingLifecycle=false`
+  并递增 generation（`:748-791`），且 `module.init` 不可重跑（`crates/ability/src/app/session.rs:398-434`
+  拒绝第二个活跃会话；derive `init` `crates/derive/src/lib.rs:173-201` 调 `attach_bridge_session`）。
+  → 把 `createSubWindow` 分派改为**会话级静态绑定**：`BridgeHostRegistry` 按
+  `(sessionId, moduleName)` 查活跃会话（`isSessionActive`）并调用会话级 coordinator 创建窗口，
+  `NativeAbility` 实例只负责初始化与 teardown；不依赖旧 Ability 闭包，也不在交接后重跑
+  `module.init`。R4/OQ7 由此关闭。
 
 ### D8 tauri-runtime-wry 关窗/退出拆分
 
@@ -453,6 +494,11 @@ ohos_close_action(
   （主 Ability `terminateSelf`，不退出）。
 - 其余（独立 UIAbility / SubWindow，非最后窗口）→ `DestroyWindow`（现有
   `ohos_initiate_destroy_ohos`）。
+- **`other_live_windows` 定义（与 D3 存活性判定一致）**：只统计 `windows` store 中**其他存活的
+  UIAbility 根窗口**（主窗口/独立 UIAbility 窗口）；Float/SubWindow 子窗口是所属 UIAbility 的
+  附属，不计入（与 `hasLiveUIAbilityWindows*` 同口径）。所属 UIAbility stage 终止时系统一并销毁其
+  Float 子窗口：每个子窗口各自收到 `WindowDestroy` → runtime 清理 store/registry 并派发一次
+  `Destroyed`。仅剩主窗口 + Float 子窗口时关主窗口 → 无存活独立 UIAbility stage → `ExitGate`。
 
 **`ohos_dispatch_close_ohos`**：
 - 若 `CloseAbilityOnly`：
@@ -462,7 +508,12 @@ ohos_close_action(
     fire-and-forget，避免主线程 block）。
   - 不派发 `ExitRequested`，不改 `exit_state`/`control_flow`，不派发 `Destroyed`（等系统
     WindowDestroy(0) 回环）。
-  - 失败回退：若桥接调用同步失败（如会话不可用），移除 pending close 并记录 warn（窗口保持）。
+  - 失败回退：若桥接调用同步失败（如会话不可用），立即移除 pending close 并记录 warn（窗口保持，
+    可重试）；若 `terminateSelf()` 异步失败（reject/窗口仍在），pending 条目带 `attempt_id` +
+    截止时间（如 5s），到期由下一次 CloseRequested 或定时器清除，或 ArkTS 回发
+    `close-ability-failed` 事件清除（同 D1 步骤 6；仿照 `ohos_clear_failed_destroy_guards`，
+    `lib.rs:5817-5827`），避免陈旧 pending 把下一次用户关闭误判为销毁回环
+    （`lib.rs:5902-5955`、`:6174-6240`）。
 - 若 `ExitGate`：
   - `ohos_main_window_close_gate` 泛化：不再硬编码 `registry_says_main && os == Some(0)` 条件
     进入；对任意最后窗口生效。决策：
@@ -473,13 +524,18 @@ ohos_close_action(
       AppControl terminate 必须能终止它（见 D9）。
 - 若 `DestroyWindow` → 现有 `ohos_initiate_destroy_ohos`。
 
-**`ohos_destroy_message_ohos`（`WindowMessage::Destroy` / 系统驱动销毁）**：
-- 现有对 main 根走 `ohos_main_window_close_gate` 的逻辑改为先走 `ohos_close_action`：
-  - `CloseAbilityOnly` 场景下，系统已决定销毁主窗口（例如我们发起 terminateSelf 后的回环，或
-    系统关闭主窗口）：插入 pending close 并走 `on_window_close_ohos` 风格收尾（移除 store/
-    registry、派发 Destroyed、`all_closed` 判定；其他窗口存活 → Noop）。
-  - `ExitGate` 场景保持现有 gate。
-  - `DestroyWindow` 场景保持现有 initiate destroy。
+**系统驱动销毁的真实落点（非 `ohos_destroy_message_ohos`）**：
+- 系统 `WindowDestroy(0)`（`terminateSelf` 回环或系统关窗）经 tao `MainEvent::WindowDestroy` →
+  `handle_window_destroy`（`tao/src/platform_impl/ohos/event_loop.rs:1032-1052`、`:1864-1880`）→
+  `CloseRequested` + `Destroyed` → runtime-wry `on_close_requested_ohos`
+  （`tauri-runtime-wry/src/lib.rs:5519-5538`、`:5902-5955`：命中 `ohos_pending_close` 时走
+  `on_window_close_ohos` 回环分支）+ `on_window_close_ohos`（`:5540-5576`、`:6174-6240`：移除
+  store/registry、派发一次 `Destroyed`、`all_closed` 判定；其他窗口存活 → Noop）。
+- `ohos_destroy_message_ohos`（`:6250-6274`）只处理 tauri 内部 `Message::Window(id, Destroy)`，
+  系统驱动销毁**不**经过它；不改其语义，仅核对它不再对 `ExitGate` 场景重复 gate。
+- `CloseAbilityOnly` 场景下若系统先销毁主窗口（未经用户点击）：`on_close_requested_ohos` 的
+  pending 分支同样适用（pending 已存在或按回环处理）；`ExitGate` 场景保持现有 gate；
+  `DestroyWindow` 场景保持现有 initiate destroy。
 - **`on_window_close_ohos`**：保持 `ohos_all_closed_exit_predicate(windows.is_empty(),
   exit_state)` 作为兜底（若因竞态最后窗口由系统销毁而未经过 gate，仍触发一次 ExitRequested +
   Exit）。D8 的 gate 泛化后，正常路径在最后窗口 CloseRequested 时就已决定退出；此兜底不应重复
@@ -506,44 +562,61 @@ ohos_close_action(
   清 pending）。
 
 **显式退出 / 最后窗口退出**：
-- `AppControlPlugin.ets` 的 `terminate` action 改为**终止全部存活 UIAbility 窗口**：
-  1. `await WindowManager.terminateAllAbilityWindows()`（新方法：枚举 `stages.getStageIds()`
-     所有存活 stage，逐一 `terminateAbilityWindow(wid, true)`，`Promise.allSettled` + 超时；
-     等价于方案 A 的 `terminateIndependentAbilityWindows()` 但包含 0 号主 stage 与提升后的
-     primary；实现时注意不要提前终止调用者自己的 context 导致 `terminateSelf` 失败——顺序：
-     先终止除「当前 primary」外的所有 stage，再对 primary context `terminateSelf()`）。
-  2. `await ctx.terminateSelf()`（`ctx` = 当前 primary context；若 primary 已不存在则直接返回）。
+- `AppControlPlugin.terminate` 是**同步** `MainThreadSyncBridge` handler
+  （`crates/plugin-app-control/src/lib.rs:187`；`AppControlPlugin.ets:131-156` 用 `SyncPluginBase` +
+  `setTimeout(0)` 逃逸重入），由 tao `app.terminate` 在 Rust 侧同步调用；**必须保持
+  fire-and-forget，不能改成 `await`**。改造：`terminate` handler 内发起
+  `WindowManager.terminateAllAbilityWindows()`（返回 Promise，内部在 `setTimeout(0)` 执行）并立即
+  返回 Ok。
+  - `terminateAllAbilityWindows()`（新方法，`WindowManager.ets`）：枚举 `stages.getStageIds()` 所有
+    存活 stage，逐一 `terminateAbilityWindow(wid, true)`（`Promise.allSettled` + 1500ms 超时兜底）；
+    顺序：先终止除「当前 primary」外的所有 stage，最后对 primary context `terminateSelf()`；
+    等价于方案 A 的 `terminateIndependentAbilityWindows()` 但包含 0 号主 stage 与提升后的 primary。
+  - **共享防重入守卫**：`terminateAllAbilityWindows` 与 `close-ability` 共用同一个
+    `terminatingAbilityWindows: Set<number>`（`WindowManager` 级），加入/跳过规则一致；显式退出
+    时若某 stage 已被 `close-ability` 加入集合则跳过，避免并发重复 terminate。
 - `NativeAbility.onDestroy`：移除无条件 `terminateIndependentAbilityWindows()`（方案 A 的
   `NativeAbility` 兜底只应在「系统主动销毁主 Ability 且我们决定退出应用」时触发；普通主窗口
-  关闭走交接）。若系统 `onPrepareToTerminate` 未被阻止导致主 Ability 销毁，是否扫尾存活独立
-  窗口？决策：**不扫尾**——系统终止主 Ability 不等于用户关闭主窗口，存活独立窗口继续存活；若
-  系统随后终止它们，各自走独立销毁/最终 teardown（符合语义；需真机验证系统 prepare-terminate
-  是否只针对主 Ability，若系统意在整 app 会继续回收其他实例）。
-- 退出链（`ControlFlow::Exit` → tao `app.terminate` → AppControl terminate）在无主 Ability 时：
-  `context.abilityContext` 已绑定提升后的 primary context，`terminateAllAbilityWindows()` 会终止
-  所有存活 stage（包括 primary 自身按顺序）；若 primary 已无存活 context，仍有其他 stage 时按
-  `WindowManager.getPrimaryContext()` 或枚举 stages 逐个 terminateSelf；全部终止后进程自然退出。
-  Rust `app.terminate` 的返回值/重试逻辑（`terminated=true` 后不再重试）保持；若进程在
-  terminate 前已被系统结束，`RunEvent::Exit` 可能未派发——记录为平台边界（Phase 0 E2/E7 验证）。
-- `cleanup_before_exit` / `RunEvent::Exit`：最后窗口退出经 gate 时 `ExitRequested` 先于
-  `Destroyed`? 现有顺序：gate 内先派发 `Destroyed` 再 `ControlFlow::Exit`；`LoopDestroyed` 后
-  `RunEvent::Exit`。保持顺序。
+  关闭走交接）。若系统 `onPrepareToTerminate` 未被阻止导致主 Ability 销毁，**不扫尾**存活独立
+  窗口（系统终止主 Ability 不等于用户关闭主窗口；若系统随后终止它们，各自走独立销毁/最终
+  teardown；E7 实测系统关闭单个独立 Ability 只影响该 Ability）。
+- 退出链与边界：
+  - `ControlFlow::Exit` → tao 在每个 `MainEvent` 派发结束时（`p.exit` 已置位）先
+    `dispatch_loop_destroyed_once`（`RunEvent::Exit` 先于 `app.terminate`）再
+    `app.terminate(&env, 0)`（失败重试，`event_loop.rs:1963-1995`）→ `AppControl terminate` →
+    `terminateAllAbilityWindows()` 终止所有存活 stage → 进程自然退出。
+  - `app.terminate` 在 `setTimeout(0)` 发出后即返回 `Ok`，tao 置 `terminated=true` 不再重试
+    （`event_loop.rs:1984`）；ArkTS 侧 terminate 失败不会被重试——可接受，超时兜底 1500ms。
+  - `app.exit`（0 窗口时也成立）：`Message::RequestExit`（`lib.rs:5611-5638`）派发 `ExitRequested`
+    并置 `exit_state`/`ControlFlow::Exit`，不依赖 windows store。
+  - 若最后一个 Ability 在 tao 下一次 `MainEvent` 运行 `app.terminate` 之前已被系统销毁
+    （`on_ability_destroy` 释放会话 → `Event::Destroy`），`with_main_thread_bridge` 报
+    "Synchronous bridge is not ready"（`crates/ability/src/app/session.rs:344-359`）；tao 在
+    `p.exit` 置位期间会对每个后续 `MainEvent` 重试——task 2.9 增加有界重试/终态检查（会话已
+    释放或窗口全无即停止重试）。
+- `cleanup_before_exit` / `RunEvent::Exit`：最后窗口退出经 gate 时，gate 内先派发 `Destroyed`
+  再 `ControlFlow::Exit`；`LoopDestroyed` 后 `RunEvent::Exit`；显式退出时 `RunEvent::Exit` 先于
+  `terminateAllAbilityWindows` 的终止动作发生（见上）。保持该顺序。
 
 ### D10 重启恢复策略
 
 **触发**：主窗口已关闭（会话存活、primary 为独立窗口）后，用户点击桌面图标/托盘恢复/深链等
 启动主 Ability → 新 `NativeAbility` 实例 `onCreate`。
 
-**检测**：`NativeAbility.onCreate` 在 `initializeSession` 之前检查
-`ProcessInitializer.isInitialized()` 且存在活跃会话（`BridgeHostRegistry.findActiveSessionIdForModule(
-requestedModules[0])` 存在，或 `WindowManager` 有存活 UIAbility stage）。注意 `ProcessInitializer.
-isInitialized()` 在进程存活期间恒 true。
+**检测**：`NativeAbility.onCreate` 在 `publishStorage("moduleName"/"loadMode")`
+（`NativeAbility.ets:219-221`）与 `initializeSession`（`:233-363`，内部先调
+`ProcessInitializer.initialize`，`ProcessInitializer.ets:194-218` 又调 `WindowManager.init`）**之前**
+判断：`BridgeHostRegistry.findActiveSessionIdForModule(requestedModules[0])` 存在 **或**
+`WindowManager.hasLiveUIAbilityWindows()`。**不得**用 `ProcessInitializer.isInitialized()` 作判据
+（`forgetLifecycle` 不重置 `initialized`，`NativeAbility.ets:52-58`，终态后仍为 true）。
 
 **策略（Phase 1）**：
-- 若检测到活跃会话：本 Ability 不调用 `ProcessInitializer.initialize`/`BridgeHostRegistry.prepare`
-  /`module.init`；设置 `deferredToExistingSession = true`；在 `onWindowStageCreate` 或 `onCreate`
-  末尾（`setTimeout(0)`）调用 `WindowManager.restorePrimaryWindow()`（对 primary 独立窗口
-  `win.restore()`/`restoreWindow(primaryId, {focus:true})`），随后 `this.context.terminateSelf()`。
+- 若检测到活跃会话：本 Ability 不调用 `publishStorage`/`ProcessInitializer.initialize`/
+  `WindowManager.init`（`WindowManager.init` 在 `!hasStage(0)` 时会覆盖 `context`，
+  `WindowManager.ets:161-168`）/`BridgeHostRegistry.prepare`/`module.init`；设置
+  `deferredToExistingSession = true`；在 `onWindowStageCreate` 或 `onCreate` 末尾（`setTimeout(0)`）
+  调用 `WindowManager.restorePrimaryWindow()`（对 primary 独立窗口 `win.restore()`/
+  `restoreWindow(primaryId, {focus:true})`），随后 `this.context.terminateSelf()`。
 - `onWindowStageCreate` 不加载页面内容（避免白屏闪窗）：若 `deferredToExistingSession`，跳过
   `loadWindowStageContent`/`registerUIAbilityStage(0,...)`；直接 `terminateSelf`。
 - 深链/`want.uri`：新主 Ability 的 `want.uri` 在恢复路径中可写入会话 `setLatestWantUri` 或转发
@@ -639,7 +712,7 @@ isInitialized()` 在进程存活期间恒 true。
 
 | 文件 | 改动 |
 |---|---|
-| `native_ability/src/main/ets/ability/NativeAbility.ets` | `onDestroy` 分流交接/最终 teardown；`destroyMainWindowStageForHandoff`（不 `disposeAllRenders`）；`onCreate` 活跃会话检测（D10）；移除无条件扫尾；`notifyBridgeLifecycle` 仅最终 teardown；`createBridgeBindings` 的 `createSubWindow` 生命周期检查会话化/重绑（R4）；`publishStorage` 交接时不清理共享 `bridgeSessionId` |
+| `native_ability/src/main/ets/ability/NativeAbility.ets` | `onDestroy` 分流交接/最终 teardown；`destroyMainWindowStageForHandoff`（不 `disposeAllRenders`）；`onCreate` 活跃会话检测（D10）；移除无条件扫尾；`notifyBridgeLifecycle` 仅最终 teardown；`createBridgeBindings` 的 `createSubWindow` 改会话级静态分派（D7，强制）；`publishStorage` 交接时不清理共享 `bridgeSessionId` |
 | `native_ability/src/main/ets/ability/NativeWindowAbility.ets` | `onDestroy`/`onWindowStageDestroy` 后调用 `SessionTeardown.maybeFinalize()`；primary 独立窗口销毁时触发 primary 重选；`onCreate` 检测活跃会话时走恢复路径（而非 `restoreApplication` 启动新主 Ability 形成重复实例？评估） |
 | `native_ability/src/main/ets/bridge/BridgeHost.ets` | 新增 `rebindPrimary`、`getPrimaryWindowId`、`teardownSessionIfEmpty`/协调器；会话生命周期与会话参与者绑定；`dispose` 仅最终 teardown |
 | `native_ability/src/main/ets/bridge/BridgeSessionHost.ets` | `abilityContext` 可变/主上下文 getter；`rebindPrimary`（windowStage + 插件 `window-stage-create` + ui-context 就绪）；`getWindowForPlugin` 回退 primary；`attachComponent/detachComponent` 与交接顺序配合 |
@@ -671,7 +744,7 @@ isInitialized()` 在进程存活期间恒 true。
 
 | 文件 | 改动 |
 |---|---|
-| `crates/tauri-runtime-wry/src/lib.rs` | `OhosCloseAction`/`ohos_close_action` 纯函数 + 单测；`ohos_dispatch_close_ohos` 三分支；`ohos_main_window_close_gate` 泛化到任意最后窗口；`ohos_destroy_message_ohos` 区分单窗销毁/退出；`ohos_initiate_close_ability_ohos`（调用 close-ability 桥接）；`on_window_close_ohos`/`ohos_all_closed_exit_predicate` 复核；registry/store 清理；日志与错误处理 |
+| `crates/tauri-runtime-wry/src/lib.rs` | `OhosCloseAction`/`ohos_close_action` 纯函数 + 单测；`ohos_dispatch_close_ohos` 三分支；`ohos_main_window_close_gate` 泛化到任意最后窗口；`ohos_destroy_message_ohos` 仅处理 `Message::Window(id, Destroy)`（系统销毁走 `on_close_requested_ohos`/`on_window_close_ohos`，`ohos_destroy_message_ohos` 不重复 gate）；`ohos_initiate_close_ability_ohos`（调用 close-ability 桥接）；`on_window_close_ohos`/`ohos_all_closed_exit_predicate` 复核；registry/store 清理；日志与错误处理 |
 | `crates/tauri/src/window/mod.rs` | `close()`/`destroy()` OHOS 注释：主窗口有存活窗口时只关闭主 Ability；最后窗口关闭触发退出；`hide` 限制说明 |
 | `crates/tauri/src/app.rs` | `ExitRequested`/`prevent_exit`/`AppHandle::exit` OHOS 文档更新（最后窗口退出语义、主窗口关闭不再必然 ExitRequested） |
 | 单测 | `ohos_close_action` 决策表；gate 泛化；Destroyed 一次；prevent_exit 在最后窗口仍有效；主窗口关闭不设 exit_state/ControlFlow::Exit |
@@ -687,8 +760,10 @@ isInitialized()` 在进程存活期间恒 true。
   - `window.rs` `close()` 对 id 0 拒绝（保持；close-ability 是独立新动作，不走 destroy-window）。
 - 调研核对（第三子 agent）：`tao` 的窗口操作已按 `window_id`/label 参数化，`WindowClient`/
   `bridge_client` 依赖活跃会话（方案 B 会话存活即可继续用）；`window.rs` 首个 UIAbility 窗口拿 id 0、
-  后续独立窗口拿 id>0 不依赖 id 0 继续存在；`event_loop.rs` 焦点路由 `NO_FOCUSED_WINDOW_ID=-1`
-  仅 `last == 0` 时回退主窗口（主窗口不存在时需 Phase 2 核对是否影响存活独立窗口焦点）；
+  后续独立窗口拿 id>0 不依赖 id 0 继续存在；`event_loop.rs:120` 焦点回退条件为
+  `last == window_id || (last == NO_FOCUSED_WINDOW_ID && window_id == 0)`（仅当无任何聚焦窗口且
+  目标为主窗口时把焦点给主窗口；主窗口不存在时该分支不会被独立窗口命中，Phase 2 设备 B-1/B-2
+  复测存活独立窗口焦点）；
   `spawn_set_app_theme` 用 `AppControlClient::new(app)` 会话存活可用；`ControlFlow::Exit` →
   `app.terminate` 只在真正退出时触发（D8）。
 - 若调研/实现确认无需改 tao，则 `.option-b-tao` 分支仅保留用于必要时改动，不提交无意义改动。
@@ -713,25 +788,36 @@ isInitialized()` 在进程存活期间恒 true。
 - **ArkTS LocalUnit.test.ets**：
   - 主 Ability 销毁且存活独立 stage → 会话未 closing、未 dispose、host 未释放、`primaryWindowId`
     切换、`abilityContext/windowStage` 重绑、插件收到 `window-stage-destroy` → `window-stage-create`
-    顺序。
+    顺序；`onWindowStageDestroy` 置 `handoffPending` 且不 enqueue `destroyWindowStageIfActive`，
+    `onWindowStageDestroy(0)` 只调用一次（`handoffSession` 为唯一调用方）。
+  - `rebindPrimary` 后 `uiContextReady=true`/`uiContextLifecycleReady=true`；迟到旧主组件
+    `detachComponent` 因 epoch 不匹配为 no-op（不翻回 readiness、不通知 Rust）。
   - 最后 stage 销毁 → 最终 teardown 调用一次（幂等）；`releaseModuleBridges`/`dispose` 各一次。
   - 独立 stage 作为 primary 销毁且仍有其他 stage → primary 重选。
-  - `terminateAllAbilityWindows` 终止顺序与超时处理；不重复终止。
-  - 活跃会话检测（D10）不重复 `prepare`/`init`。
+  - `terminateAllAbilityWindows` 终止顺序与超时处理；不重复终止；与 `close-ability` 共享
+    `terminatingAbilityWindows` 守卫。
+  - 活跃会话检测（D10）在 `publishStorage`/`WindowManager.init` 之前早退，不重复 `prepare`/`init`。
   - 现有 1:1 会话独占测试按新语义更新（保留「同会话模块唯一」断言）。
 - **Rust（crates/ability）**：
-  - `on_window_stage_destroy(0)` 后 `on_primary_stage_promoted(id)` → readiness 恢复、`session_active`
-    保持、`AbilityDestroyed` 未派发、`Event::Destroy` 未派发、`Event::WindowDestroy{0}` 派发一次。
+  - `on_window_stage_destroy(0)` 后 `on_primary_stage_promoted(id)` → `PrimaryStagePromoted` 事件
+    （或 `WindowStageCreated`+`UiContextReady` 序列）按 destroy → create → ui-context-ready 投递、
+    readiness 恢复、`session_active` 保持、插件 `activated` 不因 `WindowStageDestroyed` 重置、
+    `AbilityDestroyed` 未派发、`Event::Destroy` 未派发、`Event::WindowDestroy{0}` 派发一次。
   - 最终 `on_ability_destroy` → `AbilityDestroyed` + `Event::Destroy`，runtime 关闭。
   - `close-ability` / `terminate` 请求解析与响应。
-  - registry 单测：主 stage 提升后插件 lifecycle 事件序列（destroy→create）、readiness 要求满足。
+  - registry 单测：主 stage 提升后插件 lifecycle 事件序列（destroy→create→ui-context-ready）、
+    readiness 要求满足、`dispatch_main_thread_event` 在 ui-context-ready 前被拒。
 - **tauri-runtime-wry**：
-  - `ohos_close_action` 决策表（含 exit_in_flight、无其他窗口、主/独立/SubWindow）。
+  - `ohos_close_action` 决策表（含 exit_in_flight、无其他窗口、主/独立/SubWindow）；
+    `other_live_windows` 不计 Float/SubWindow 子窗口（主 + Float-only → `ExitGate`）。
   - 主窗口关闭+其他窗口：不派发 ExitRequested、不设 exit_state、不设 ControlFlow::Exit；
     close-ability 被调用；Destroyed 一次。
+  - pending close 异步失败：`attempt_id`/截止时间到期或 `close-ability-failed` 事件清除 pending；
+    下一次用户关闭正常走新流程而非回环分支。
   - 最后窗口关闭（主或独立）：ExitRequested 可 prevent；prevent 后窗口保留；不 prevent 则
     Destroyed + exit_state + ControlFlow::Exit。
-  - 系统 WindowDestroy 主窗口且其他存活：移除 store/registry、Destroyed、不退出。
+  - 系统 WindowDestroy 主窗口且其他存活：经 `on_close_requested_ohos`/`on_window_close_ohos`
+    移除 store/registry、Destroyed、不退出。
   - 既有 `ohos_exit_gate_decision`/`ohos_all_closed_exit_predicate` 测试保持/扩展。
 
 ### 7.3 设备/集成验证（desktop 2in1 为主，mobile 回归）
@@ -763,10 +849,10 @@ isInitialized()` 在进程存活期间恒 true。
 
 | # | 风险 | 影响 | 缓解 |
 |---|---|---|---|
-| R1 | **平台回收**（L5/L6）：主 Ability 销毁后存活独立实例被 AMS 回收（~11min 或更快） | 方案 B 不可用 | **Phase 0 门禁先行**；GO/CONDITIONAL 才实现；NO-GO 回产品决策 |
+| R1 | **平台回收**（L5/L6）：主 Ability 销毁后存活独立实例被 AMS 回收（~11min 或更快） | 方案 B 不可用 | **Phase 0 门禁先行**（12-23 已完成：**GO**，存活 ≥20min34s，见 §11）；GO/CONDITIONAL 才实现；NO-GO 回产品决策 |
 | R2 | 交接与最后窗口销毁竞态：存活窗口在交接过程中关闭，会话泄漏或重复 teardown | 白屏/崩溃/进程残留 | 单线程队列 + 幂等 `SessionTeardown.finalize`；交接前后 re-check；单测覆盖 |
 | R3 | 主上下文/主 stage 转移遗漏（`ProcessInitializer`/`WindowManager.context`/插件快照） | 存活窗口新建窗口/插件调用失败 | D4/D5 集中 primary 访问器；grep 清单逐项替换；单测+设备用例 B-2/B-3/B-10 |
-| R4 | `BridgeBindings` 闭包捕获旧 `NativeAbility` 实例（`acceptingLifecycle`/generation） | 交接后存活窗口 `createSubWindow` 被判 stale | 会话级绑定/重绑（D7）；确认 Rust 侧 NAPI 函数引用更新机制；否则改为静态会话分派 |
+| R4 | `BridgeBindings` 闭包捕获旧 `NativeAbility` 实例（`acceptingLifecycle`/generation） | 交接后存活窗口 `createSubWindow` 被判 stale | D7 强制会话级静态分派（`BridgeHostRegistry` 按 sessionId 查活跃会话）；Phase 1 必做 |
 | R5 | Rust 插件主窗口假设（window 0 / WindowStageCreated 无 window_id） | 主窗口关闭后进程级插件调用失败/报错 | D11 分诊；ArkTS 侧 0→primary 回退或降级；Rust 单测 |
 | R6 | 主窗口关闭后 `ExitRequested` 不再触发，依赖「关主窗=退出」的既有应用行为变化 | 产品行为变化 | 设计文档/变更说明明确新语义；`app.exit`/托盘退出保持退出；`on_window_close` 回调可见 |
 | R7 | 重启恢复路径与平台 `specified`/want 路由交互（新主 Ability 短暂显示窗口/白屏） | 用户体验 | 跳过 `loadWindowStageContent` 并尽快 `terminateSelf`；Phase 0 E4 验证；必要时先隐藏/最小化（平台限制下评估） |
@@ -778,13 +864,13 @@ isInitialized()` 在进程存活期间恒 true。
 
 | # | 问题 | 暂定处理 | 关闭条件 |
 |---|---|---|---|
-| OQ1 | 平台是否允许主 Ability 销毁后存活独立窗口长期运行（L5/L6） | Phase 0 真机门禁决定 | Phase 0 结论 |
+| OQ1 | 平台是否允许主 Ability 销毁后存活独立窗口长期运行（L5/L6） | Phase 0 真机门禁决定（12-23 结论：**GO**，存活 ≥20min34s，见 §11） | 已关闭（Phase 0） |
 | OQ2 | 主窗口关闭后再次启动应用：恢复聚焦存活窗口 vs 接管为新主窗口 | Phase 1 采用恢复聚焦；接管后续增强 | 产品确认/Phase 4 |
 | OQ3 | 深链/新 want 在主窗口关闭后的语义 | Phase 1 至少写入 `latestWantUri`，不丢；事件转发后续 | 产品确认 |
-| OQ4 | 进程级插件（tray/menu/statusbar/global-shortcut）在无主 Ability 时的平台行为与降级 | D11 分诊 + 设备 B-10 实测 | Phase 0 E6/Phase 3 |
-| OQ5 | 系统主动终止主 Ability（非用户关窗）是否应扫尾独立窗口 | 暂定不扫尾（遵循单 Ability 语义） | Phase 0 E7/产品确认 |
+| OQ4 | 进程级插件（tray/menu/statusbar/global-shortcut）在无主 Ability 时的平台行为与降级 | D11 分诊 + 设备 B-10 实测（E6 基线实测：托盘随主会话移除，见 §11.7） | Phase 3 设备 B-10 |
+| OQ5 | 系统主动终止主 Ability（非用户关窗）是否应扫尾独立窗口 | 暂定不扫尾（遵循单 Ability 语义）；E7 实测系统关单个 Ability 只影响该 Ability | 产品确认（Phase 3 B-11） |
 | OQ6 | Rust 侧 `PluginLifecycleEvent` 是否增加 window_id 字段（替代 0→primary 回退） | Phase 1 先用 ArkTS 回退/降级；若 D11 显示需要则增加字段 | Phase 2 设计复核 |
-| OQ7 | `createBridgeBindings` 闭包重绑在 Rust NAPI 层的可行机制 | 实现 Phase 1 时验证；必要时改为会话级静态分派 | Phase 1 实现 |
+| OQ7 | `createBridgeBindings` 闭包重绑在 Rust NAPI 层的可行机制 | **已关闭**：D7 定为会话级静态分派（`BridgeHostRegistry` 按 sessionId 查活跃会话，不依赖旧 Ability 闭包，不重跑 `module.init`） | Phase 1 实现 |
 | OQ8 | 主窗口关闭后 `WindowManager.getWindow(0)`/`getStage(0)` 的公开行为（undefined vs 回退 primary） | 内部插件/框架用 `getPrimary*`；0 严格按主窗口；`getAbilityContext(0)` 回退 primary | Phase 1 复核调用方 |
 
 ## 10. 阶段划分
@@ -799,4 +885,108 @@ isInitialized()` 在进程存活期间恒 true。
 
 ## 11. Phase 0 实测记录
 
-> 待真机实验后填写（日期、设备、包版本、E1-E7 结果、hilog 摘录、结论 GO/CONDITIONAL/NO-GO）。
+### 11.1 环境与包
+
+- 日期：2026-12-23；设备：2in1 `3QC0124C03000791`（API 26，display 3120x2080）。
+- 包：`examples/api`（bundle `com.tauri.api`，`OHOS_DEVICE_TYPE=desktop`，`TAURI_BUILD_FEATURES="prod devtools"`，
+  `VITE_AUTOTEST=false`），ArkTS HAR = 干净基线 ohdev-git `0a98450b`（**不含方案 A**）。
+- Rust 依赖：本地 path 模式（临时切换，实验后还原）；`CARGO_NET_OFFLINE=true`。
+- 实验手段：CDP（`window.__TAURI__.core.invoke('create_ui_ability_window', {windowId})` 建独立
+  UIAbility 窗口、点击页面按钮、建托盘）；`uinput` 点标题栏 ✕/最小化；WMS dump
+  （`hidumper -s WindowManagerService -a '-a'`）；app/sys hilog 后台流；`snapshot_display` 截图。
+- 共 3 轮冷启动复测：第 1 轮 pid 36488（E1–E7 全量）；第 2 轮 pid 42481（E6 补测 + 健康态
+  标题栏提升复测）；第 3 轮 pid 43597（E2 长时存活 + E7 复测）。
+
+### 11.2 基线事实（E1，第 1 轮）
+
+建 2 个独立 UIAbility 窗口 api1（WinId 9633）/ api2（WinId 9649）后点主窗 ✕（15:22:49）：
+
+- app hilog：`tauritest: [wry] ExitRequested (main window close) should_prevent: false` →
+  `[RunEvent] WindowEvent::Destroyed, label=main` → `AppControl: terminateSelf requested` →
+  `WindowManager: UIAbility stage unregistered: id=0` → `onWindowStageDestroy` → `onDestroy` →
+  `[TrayIcon] remove on drop error: ... Bridge session '...' is closing while a call is pending` →
+  `[wry] pending evaluate_script failed: ... No bridge host for module 'api_lib'`。
+- sys hilog：AMS `CloseUIAbility call: com.tauri.api/EntryAbility`、`Done:com.tauri.api/EntryAbility`；
+  4 个 `com.tauri.api:render` 进程死亡后新起 1 个 render（白屏）。
+- WMS：api0 消失；api1/api2 仍在（ZOrd 112/113）；进程 36488 存活。
+- 截图：存活窗仅剩标题栏，内容区全白；CDP `/json` 返回 0 个 target。
+- **结论**：基线（无方案 A）下主 Ability 销毁后独立 UIAbility 窗仍在、进程活，但渲染白屏、桥接会话
+  已死、JS 不可达——即方案 B 要修复的缺陷面；平台本身不主动清理存活独立 stage。
+
+### 11.3 E2：存活窗长时存活与回收条件
+
+- 第 1 轮：主窗关闭 15:22:49 起每 30s 轮询；15:43:23（20min34s）进程 36488 / api1 / api2 仍在；
+  sys hilog 全程无 AMS prepare-terminate / `ProcessMgr isLast` / 回收行。
+- 第 3 轮：主窗关闭 15:52:24 起轮询 8 次（15:53:02→15:56:38）+ 15:57:54、16:07:42 复查，
+  进程 43597/gpu/render 与 api1(9793)/api2(9809) 全程存活（≥15min）；无 AMS 回收行。
+- **结论**：平台不会因主 Ability 销毁在 ~11 分钟内回收含存活独立 UIAbility 窗的进程（≥20min34s
+  稳定）；此前“~11min 残留”仅在全部窗口已关/无存活窗时出现。**R1/OQ1 解除**。
+
+### 11.4 E3：最小化 / 失焦 / 遮挡 / 恢复
+
+- 最小化 api2（标题栏最小化按钮）→ WMS api2 ZOrd -1，Focus 回 api1；进程/窗口存活。
+- 点任务栏 Tauri 图标 → dock 预览面板 2 张卡片；点卡片恢复 api2（ZOrd 113、Focus 9649）、
+  再点聚焦 api1（Focus 9633）。
+- 点桌面空白 → 应用整体失焦（Focus 113 系统窗），进程/窗口仍在。
+- 第 2 轮健康态复测：点击被遮挡的 api1 标题栏（1000,420）→ api1 ZOrd 115、Focus 9713，提升正常。
+  第 1 轮“点被遮挡标题栏无焦点切换”仅属死会话状态现象。
+- **结论**：平台焦点/遮挡/最小化/恢复/任务栏前台化链路均正常，与方案 B 无冲突。
+
+### 11.5 E4：主 Ability 已销毁时再次 `aa start`
+
+- 15:45:55 `aa start -a EntryAbility -b com.tauri.api`：AMS 创建新 EntryAbility 实例
+  （onCreate/onWindowStageCreate 正常），新窗 api3 WinId 9665；但应用层已坏：`NativeAbility.onCreate`
+  新建会话 `bridge-1798011955176-2`（`Already initialized, refreshing context`）；tao 对存活窗
+  报 `Bridge runtime has been closed. Re-obtain it during the next active NativeAbility...`；
+  wry `WebView bridge session has been closed`；api3 白屏、CDP 0 target。
+- **结论**：基线重启主 Ability 会新建实例与窗口，但进程级初始化与旧会话不可恢复 → **D10 必须实现**
+  （活跃会话检测 + 恢复 primary，跳过重复初始化）。
+
+### 11.6 E5：存活窗口 `restore()`/`showWindow()` 前台化
+
+- 基线应用层不可达（CDP 0 target、会话已死），JS 无法调用 `restore()`/`showWindow()`。
+- 平台层可行：任务栏 dock 预览卡片可把存活窗口前台化并聚焦（见 E3）。
+- **结论**：前台化能力平台具备；应用层恢复依赖方案 B 的会话存活（Phase 2/3 设备用例 B-8 验证）。
+
+### 11.7 E6：托盘 / 菜单栏 / 状态栏（第 2 轮补测）
+
+- examples/api 启动时不创建托盘；健康态经 CDP `TrayIcon.new({id, menu, icon, tooltip})` 创建：
+  `StatusbarManager: statusbar addToStatusBar succeed!`、`on. statusBarIconClick/rightMenuClick`；
+  `Menu.setAsAppMenu()` 成功（标题栏下出现菜单栏）。托盘图标位于右下角溢出面板 `^` 内。
+- 点托盘图标 → `handleRemoteMessageRequest eventId = statusBarIconClick`，主窗被前置/聚焦。
+- 15:51:06 关主窗（主 Ability 销毁）后：托盘图标从溢出面板消失；日志
+  `[TrayIcon] remove on drop error: GenericFailure, Error: Bridge session '...' is closing while a call is pending`
+  → `StatusbarManager: removeFromStatusBar` → `statusbar removeFromStatusBar succeed!`
+  （`getCurrentInstanceKey code 16000078 Multi-instance is not supported` 为常见噪音，创建时同样出现）。
+- **结论**：基线托盘/状态栏图标绑定主 Ability 会话，主 Ability 销毁时随 Rust runtime drop 被移除
+  （且移除调用在会话 closing 中报错）。方案 B 需保证会话存活时托盘不 drop/不误删；**D11 分诊
+  tray-icon/muda/statusbar 动态 primary**；OQ4 待 Phase 3 设备 B-10 复测。
+
+### 11.8 E7：存活窗口关闭拦截（`windowWillClose` / `onPrepareToTerminate`）
+
+- 第 1 轮 15:46:36 点 api1(9633) ✕；第 3 轮 15:58:22 点 api2(9809) ✕、15:58:31 点 api1(9793) ✕：
+  三次均为 WMSDecor `Close: id N will close` → `CloseDirectly: id N` → onWillBackground/onBackground/
+  onDidBackground → `onWindowStageWillDestroy` → WMS `Destroy start` → `Unregister type windowWillClose
+  success! callback map size: 0` → `WindowManager: Removing window N from all maps` →
+  `onWindowStageDestroy` → `UIAbility stage unregistered: id=N` → `onDestroy`。
+- 全程无 `onPrepareToTerminate`、无 `notifyWindowCloseRequested`/Rust `CloseRequested`/`tauritest`
+  window 事件：死会话下存活窗 ✕ 关闭绕过 Rust 拦截（`windowWillClose` 监听随会话失效 → 返回 false
+  → 系统 CloseDirectly）。仅目标窗关闭，其余窗口与进程不受影响。
+- 第 3 轮关掉最后一个独立窗（api1）后进程 43597 退出（sys hilog 15:58:31.281 AMS
+  `NotifyAppMgrRecordExitReasonCompability pid:43597`），无残留。
+- 备注：死会话下顶部窗（api2）命中热区覆盖下方窗标题栏（点 api1 标题栏被 api2 接收为移动，无位移）；
+  先关 api2 后 api1 可正常点 ✕。属死会话基线现象。
+- **结论**：方案 B 必须保持会话存活以维持 `requestWindowClose` 拦截链（`NativeWindowAbility.ets:120-143`
+  已委托 `requestWindowClose`，`WindowManager.registerEntryCloseListener` 注册 `windowWillClose`）；
+  OQ5（系统主动终止主 Ability 不扫尾独立窗）与平台行为一致。
+
+### 11.9 重复 3 轮一致性
+
+三轮冷启动（E1–E7 / E6+健康态 / E2+E7）结论一致：平台层保留存活独立 UIAbility 窗口与进程（≥20min34s）；
+焦点/遮挡/最小化/恢复/任务栏前台化正常；关掉最后一个 UIAbility 实例后进程正常退出；无平台级阻碍。
+
+### 11.10 结论：**GO**
+
+平台行为支持方案 B 语义（“一个 UIAbility 被关闭后，其他 UIAbility 实例继续存活”）；Phase 0 暴露的
+4 个应用层缺陷面（白屏/会话死亡、重启不可恢复 E4、托盘随主会话移除 E6、死会话关闭绕过拦截 E7）
+均已在 D3–D11 设计中覆盖。进入 Phase 1；R1/OQ1 关闭，OQ4/OQ5 待 Phase 3 设备用例 B-10/B-11 复测。

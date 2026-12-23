@@ -23,7 +23,7 @@
 - **AND** 创建 SHALL 成功且新窗口可正常关闭
 
 ### Requirement: 最后一个窗口关闭时退出应用
-仅当最后一个存活窗口关闭时，应用 SHALL 进入退出流程；该规则适用于任意窗口类型（主窗口、独立 UIAbility 窗口、Float 子窗口）。
+仅当最后一个存活的 UIAbility 根窗口关闭时，应用 SHALL 进入退出流程；该规则适用于主窗口与独立 UIAbility 窗口（Float/SubWindow 子窗口是所属 UIAbility 的附属，不计入存活性判定；所属 UIAbility 终止时系统一并销毁其子窗口，每个子窗口各自收到 `WindowDestroy` 并派发一次 `Destroyed`；仅剩主窗口 + Float 子窗口时关闭主窗口即视为最后一个根窗口关闭）。
 
 #### Scenario: 关闭最后一个窗口
 - **WHEN** 最后一个存活窗口被关闭且未被 `prevent_exit` 阻止
