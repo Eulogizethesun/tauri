@@ -4220,7 +4220,7 @@ pub struct EventLoopIterationContext<'a, T: UserEvent> {
   /// (design D8 CloseAbilityOnly path), threaded to the close path like the
   /// pending-close set above.
   #[cfg(target_env = "ohos")]
-  pub ohos_close_ability_pending: Arc<Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>>,
+  pub(crate) ohos_close_ability_pending: Arc<Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>>,
   #[cfg(feature = "tracing")]
   pub active_tracing_spans: ActiveTraceSpanStore,
 }
@@ -5450,7 +5450,36 @@ fn handle_event_loop<T: UserEvent>(
     // dedup against this probe and only RunEvent::Exit still fires from them.
     #[cfg(target_env = "ohos")]
     Event::PrepareToTerminate { answer } => {
-      if !exit_state.0.load(Ordering::SeqCst) {
+      // Main-Ability-only system termination with surviving UIAbility windows (design D1
+      // row 5 / D9): the OS is tearing down the main Ability while other UIAbility root
+      // windows remain -- this is a handoff, not an app exit. Skip the ExitRequested probe
+      // and do NOT latch exit_state, so the `requestWindowClose(0)` that
+      // `NativeAbility.onPrepareToTerminate` issues next routes through
+      // `on_close_requested_ohos` -> CloseAbilityOnly (handoff) instead of the ExitGate
+      // (which would sweep the survivors via terminateAllAbilityWindows).
+      let main_handoff = {
+        use tao::platform::ohos::WindowExtOpenHarmony;
+        let windows_ref = windows.0.borrow();
+        let main_runtime_id = windows_ref.iter().find_map(|(id, w)| {
+          (w.inner.as_ref().and_then(|inner| inner.window_id()) == Some(0)).then_some(*id)
+        });
+        let live_window_ids: HashSet<WindowId> = windows_ref.keys().copied().collect();
+        drop(windows_ref);
+        let registry = ohos_main_window_registry
+          .lock()
+          .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ohos_prepare_to_terminate_main_handoff(
+          exit_state.0.load(Ordering::SeqCst),
+          main_runtime_id,
+          &live_window_ids,
+          &registry,
+        )
+      };
+      if main_handoff {
+        log::info!(
+          "[wry] PrepareToTerminate: main Ability termination with surviving UIAbility windows -- deferring to close-ability handoff (no ExitRequested probe)"
+        );
+      } else if !exit_state.0.load(Ordering::SeqCst) {
         let (tx, rx) = channel();
         callback(RunEvent::ExitRequested { code: None, tx });
         let should_prevent = matches!(rx.try_recv(), Ok(ExitRequestedEventAction::Prevent));
@@ -6060,6 +6089,29 @@ fn ohos_other_live_uiability_windows(
     .any(|id| id != exclude && registry.get(id).copied().unwrap_or(false))
 }
 
+/// OHOS `Event::PrepareToTerminate` main-Ability handoff predicate (design D1
+/// row 5 / D9, pure). The system is terminating the main Ability only: when no
+/// exit is in flight and the main UIAbility root (OHOS window id 0) is still
+/// in the store alongside other live UIAbility root windows, the termination
+/// is a handoff, not an app exit -- the probe must neither dispatch
+/// ExitRequested nor latch `exit_state`, so the `requestWindowClose(0)` that
+/// `NativeAbility.onPrepareToTerminate` issues next routes through
+/// `on_close_requested_ohos` -> `CloseAbilityOnly` (session survives) instead
+/// of the ExitGate (which would sweep the survivors).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_prepare_to_terminate_main_handoff(
+  exit_in_flight: bool,
+  main_runtime_id: Option<WindowId>,
+  live_window_ids: &HashSet<WindowId>,
+  registry: &HashMap<WindowId, bool>,
+) -> bool {
+  if exit_in_flight {
+    return false;
+  }
+  main_runtime_id
+    .is_some_and(|main_id| ohos_other_live_uiability_windows(live_window_ids, registry, &main_id))
+}
+
 /// OHOS failure-side complement of the in-flight close guard (issue
 /// Eulogizethesun/tauri#255): drains tao's destroy-failure twin queue and
 /// removes the stale pending-close registration of every reported window,
@@ -6183,6 +6235,25 @@ fn on_close_requested_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wi
     &ctx.ohos_pending_close,
     &ctx.ohos_close_ability_pending,
   );
+
+  // A live close-ability attempt means the OS is already destroying the main window
+  // (`terminateSelf` in flight). Any CloseRequested arriving now -- the loopback
+  // CloseRequested that tao's `handle_window_destroy` pairs with Destroyed, a repeated
+  // user close, or a programmatic close -- must neither be treated as the destruction
+  // loopback (that would remove the window's accounting while the OS window is still
+  // alive if `terminateSelf` fails asynchronously) nor dispatched fresh. The paired
+  // Destroyed event drives the confirmation in `on_window_close_ohos`.
+  if ohos_close_ability_attempt_is_live(
+    &ctx.ohos_close_ability_pending,
+    &window_id,
+    Instant::now(),
+  ) {
+    log::info!(
+      "[wry] CloseRequested for runtime window {} while close-ability is in flight -- ignored (Destroyed confirms)",
+      window_id.as_u32()
+    );
+    return;
+  }
 
   // In-flight guard: this CloseRequested is the destruction loopback (both
   // the destroy-window path and the close-ability path register here).
@@ -8986,6 +9057,55 @@ mod ohos_close_action_tests {
       &with_unknown,
       &registry,
       &WindowId::from(0)
+    ));
+  }
+
+  // PrepareToTerminate main-handoff predicate (design D1 row 5 / D9): the
+  // main Ability (os id 0) terminating while another UIAbility root window
+  // stays live is a handoff (true); without survivors, without the main
+  // window in the store, or with an exit already in flight it is not (false).
+  #[test]
+  fn prepare_to_terminate_main_handoff_only_with_survivors_and_no_exit_in_flight() {
+    let live: HashSet<WindowId> = [0u32, 1].iter().map(|id| WindowId::from(*id)).collect();
+    let registry: HashMap<WindowId, bool> = [
+      (WindowId::from(0), true),
+      (WindowId::from(1), true),
+    ]
+    .into_iter()
+    .collect();
+    let main = Some(WindowId::from(0));
+
+    assert!(ohos_prepare_to_terminate_main_handoff(
+      false, main, &live, &registry
+    ));
+    // Exit already in flight: never treated as a handoff.
+    assert!(!ohos_prepare_to_terminate_main_handoff(
+      true, main, &live, &registry
+    ));
+    // Main window already gone from the store: nothing to hand off.
+    assert!(!ohos_prepare_to_terminate_main_handoff(
+      false, None, &live, &registry
+    ));
+    // No surviving UIAbility root: only the main window, or main + float child.
+    let main_only: HashSet<WindowId> = [0u32].iter().map(|id| WindowId::from(*id)).collect();
+    assert!(!ohos_prepare_to_terminate_main_handoff(
+      false,
+      main,
+      &main_only,
+      &registry
+    ));
+    let main_float: HashSet<WindowId> = [0u32, 2].iter().map(|id| WindowId::from(*id)).collect();
+    let registry_float: HashMap<WindowId, bool> = [
+      (WindowId::from(0), true),
+      (WindowId::from(2), false),
+    ]
+    .into_iter()
+    .collect();
+    assert!(!ohos_prepare_to_terminate_main_handoff(
+      false,
+      main,
+      &main_float,
+      &registry_float
     ));
   }
 

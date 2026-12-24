@@ -171,12 +171,20 @@ ArkTS 改动后一律清 `oh_modules` + CompileArkTS 缓存重建（R6）。
 
 ## 4. Phase 4 — 全量回归、文档与验收
 
-- [ ] 4.1 388 例 RunAll 全量回归（head 对比）
-- [ ] 4.2 手动套件（hypium）回归
-- [ ] 4.3 Float 子窗口 + 多 UIAbility 既有设备用例回归
-- [ ] 4.4 B-11 系统终止、B-12 长时间存活（≥20min）复验
-- [ ] 4.5 mobile 形态回归（确认无独立 UIAbility 窗口路径不受影响）
-- [ ] 4.6 文档：`doc/OHOS窗口遗留问题.md` 问题八/问题九更新（方案 B 实现与已知限制）、
-      design.md §11 Phase 0 记录、openspec specs 同步
+- [x] 4.1 388 例 RunAll 全量回归（head 对比）——12-24 真机 `Total: 388 | Pass: 376 | Fail: 0 | Skip: 12`
+      与基线 `e877382d8` 一致；3 个 UIAbility 派生用例保留实例不关闭，`zombieCloseTests` 前置 +
+      残留实例 skip 守卫 + 确认弹窗抑制（详见 test-plan.md §4）
+- [ ] 4.2 手动套件（hypium）回归 ——12-24 全量 230 例 `PASS 199 / FAIL 22 / INFRA 9`；31 条非绿
+      复验 28 条 PASS（环境自愈：通知权限/定位授权/定位总开关/hilog 级别；M27-03 ③ 按 30 分钟兜底
+      口径改判据；M04 夹具+侧栏判位修；M01-07 随 Quit 修复 PASS；M14-08 暴露的 Quit 白屏真缺陷已修
+      = 进程级退出闩锁 `BridgeHostRegistry.markProcessExiting()`，18:35 HAP 3/4 PASS）；暂挂 3 条
+      （M01-03 ④ 假红已改精确匹配、M01-09、M14-08 第 4 次）因平台侧 SCB `AppClientNotifier` 表满
+      50 条僵尸 pid 不回收（托盘点击回调不到应用，卸载重装不清表，需重启设备）→ 待设备重启后复验
+- [x] 4.3 Float 子窗口 + 多 UIAbility 既有设备用例回归 ——12-24 真机 M37-01..06 全部 PASS
+- [x] 4.4 B-11 系统终止、B-12 长时间存活（≥20min）复验 ——12-24 真机通过（见 design.md §11.11）
+- [x] 4.5 mobile 形态回归（确认无独立 UIAbility 窗口路径不受影响）——mobile 构建 + 设备回归通过
+- [x] 4.6 文档：`doc/OHOS窗口遗留问题.md` 问题八/问题九更新（方案 B 实现与已知限制）、
+      design.md §11 Phase 0 记录、openspec specs 同步 ——test-plan.md §4 / design.md §11.11 /
+      问题九「验证」/ `openspec/specs/ohos-multi-uiability-session-keepalive/` 已回填
 - [ ] 4.7 代码审查 + 独立复核；用户验收
 - [ ] 4.8 汇总改动到分支（不 push / 不开 PR，除非用户明确要求）

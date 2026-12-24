@@ -56,8 +56,63 @@
 
 ## 4. 回归与证据
 
-- RunAll：记录 head 与总数/通过/失败/跳过对比（基线 388 = 376✅/0❌/12⏭）。
-- 手动套件：hypium 手动套件基线回归。
+- RunAll（4.1，2026-12-24，2in1 `3QC0124C03000791`，Phase 4 分支工作树 = `fd13595cf` +
+  Phase 4 未提交改动，HAP 15:12 构建，`runall-demo-1224-phase4d.log`）：
+  - 结果：`Total: 388 | Pass: 376 | Fail: 0 | Skip: 12`，与基线 388 = 376✅/0❌/12⏭
+    （`e877382d8`）一致；12 条 skip 均为既有限制类（READ_PASTEBOARD、notification 权限、
+    NFC 硬件、fault-injection 未启用等）。
+  - Option B 下的测试编排（非产品行为改动）：独立 UIAbility 实例在主窗关闭后继续存活，
+    因此 std 套件中创建独立 UIAbility 窗口的 3 个用例（`window-ops.ts` 的
+    `window.createUIAbilityWindow` / `createUIAbilityWindowRacyAttrs`、`core.ts` 的
+    `transparent UIAbility window`）不再在用例结束时关闭派生实例——跑完 RunAll 后
+    主窗口 + 3 个独立实例保留在桌面上，由人工逐个关闭（同时作为方案 B 语义的现场演示：
+    关主窗 → 其余实例存活；逐个关实例 → 关最后一个时应用退出）。
+  - `zombieCloseTests` 在 `TestRunner.svelte` 的 `allTests` 中排到最前（先于任何 UIAbility
+    派生用例）：`ut_main_window_close_prevented_keeps_accounting` 的前提是“主窗是最后一个
+    存活 UIAbility 根窗口”，此时关主窗走 `ExitRequested` 否决臂；若在派生实例存活时重跑，
+    该用例通过 `getAllWindows()` 检测到残留 `test-uiability-*` / `test-uia-racy-*` /
+    `test-transparent-*` 窗口时显式 skip，不误判为失败。
+  - 该用例会临时打开退出确认模式（`set_exit_confirmation(true)`）以触发
+    `confirm-exit-requested`；demo 页面 `App.svelte` 同时监听该事件并弹出“退出应用 / 确认退出？”
+    对话框。用例在打开确认模式前设置 `window.__TAURI_TEST_EXIT_CONFIRM_SUPPRESS__`
+    （`finally` 复位），`App.svelte` 监听器见此标记直接返回，测试自身的监听与断言不受影响；
+    跑完 RunAll 后屏幕上不残留对话框（否则误点 Yes 会调 `plugin:process|exit` 显式退出，
+    连带关闭保留的独立实例）。
+  - 关键日志确认：`ut_main_window_close_prevented_keeps_accounting` 走
+    `ExitRequested → main window close cancelled by ExitRequested veto`，无 close-ability
+    分派；`aa dump -l` 显示跑完后主 `EntryAbility` + 3 个 `WindowAbility` 实例并存。
+- 手动套件（4.2，hypium，2in1 `3QC0124C03000791`，release HAP `phase4-demo.hap` 18:35 构建 /
+  debug HAP `phase4-debug-demo-devtools.hap` 19:05 构建）：
+  - 全量轮（12-24，230 例）：`PASS 199 / FAIL 22 / INFRA 9`（INFRA = exit2 基建错，非判据红）。
+  - 31 条非绿复验：28 条复跑 PASS；3 条暂挂待设备重启（平台侧托盘点击通道失效，见下）。
+    - 环境自愈（`run_all.py` 跑前 + 例前守卫）：通知权限被翻关 → `ensure_notification_granted()`
+      （已允许 no-op；denied 则卸载重装 + 弹窗授予）；hilog 全局级别残留 D → 跑前复原 I；
+      LOCATION 授权 → `ensure_location_granted()`；系统定位总开关 OFF → `ensure_location_switch_on()`
+      （Tests 页点权限按钮进设置定位页 → dumpLayout 读总开关 → OFF 点开 → 复核 → 关设置）。
+      据此复跑 PASS：M30-01/02、M32-03/04、M36-26/34、M09-02/05/06、M10-01/02、M11-03、
+      M19-04、M20-02/03、M23-03、M26-02/03/04、M28-01、M30-04、M31-04、M32-02、M33-01。
+    - M01-07：Quit 退出白屏缺陷修复（见下）后复跑 PASS（19.4s）；根因 = `TestRunner.svelte` 调
+      `tray.setQuickOperation` 未传 `moduleName`，ArkTS 回退 `abilityInfo.moduleName`。
+    - M27-03 ③：判据按 30 分钟兜底口径更新（wry `PRINT_TEMP_DIALOG_BACKSTOP_SECS = 30*60`，
+      对话框 ✕ 关闭不发终态打印事件 → 判临时 PDF 在盘且关框后 130s 保留），复跑 PASS（149.1s）。
+    - M04-01/02/03：`test.db` 夹具补到设备桌面（`/storage/media/100/local/files/Docs/Desktop/test.db`）；
+      目录选择器侧栏无「主页」项且「个人」在 y≈1132 → 判位改 x<1200；复跑 PASS。
+    - Quit 退出白屏（M14-08 暴露的真缺陷）：托盘菜单 Quit 时 SCB 点击瞬间对 `com.tauri.api` 发
+      `startAbility`，旧主 Ability `terminateSelf` 后 AMS 在同一 pid 交付新 EntryAbility（Rust runtime
+      已退出）→ 白窗 + 进程不退。修 = 进程级退出闩锁 `BridgeHostRegistry.markProcessExiting()`/
+      `isProcessExiting()`：`terminateAllAbilityWindows()` 入口、`SessionTeardown.finalize()`、
+      `NativeAbility.onDestroy` 最终 teardown 分支、`finalizeSessionNow()` 置位，`onCreate` 顶部与
+      `recoverExistingSession` 检查后 `terminateLaunchInExitingProcess()`。LocalUnit 62/62；18:35 HAP
+      上 M14-08 连续 3/4 次 PASS。
+  - 暂挂 3 条（平台侧 SCB `AppClientNotifier.clientProxyMap` 上限 50 条僵尸 pid 不回收，托盘图标
+    点击/右键菜单回调到不了应用；`Register client pid fail: out of range`；卸载重装不清表，恢复需重启
+    设备，本轮纪律不允许杀 SCB/重启）：
+    - M01-03：④「菜单未关闭」为假红（子串匹配 `Cut` 命中桌面图标标签 `Cutrune`）→ 已改精确文本匹配
+      `config.menu_key_present()`（m01.py / m14.py）；①②③ 需托盘右键菜单回调，待设备重启后复验。
+    - M01-09：② 托盘图标点击回调被 SCB 拒绝；待设备重启后复验。
+    - M14-08：新 HAP 上 3/4 次 PASS，第 4 次失败 = SCB 饱和（无 ExitRequested，`gone=False`）；待设备
+      重启后复验。
+  - debug 换装段（M15-02）：19:05 debug HAP 三链全过（绿 PASS / 红臂 FAIL(expected) exit=1 / 绿2 PASS）。
 - 证据：hilog 关键日志（session id、primary 提升、onDestroy、on_primary_stage_promoted、
   close-ability、terminateAll、ExitRequested）、设备截图（主线程读取）、必要时 `aa dump`。
 - 文档：`doc/OHOS窗口遗留问题.md` 问题八/问题九更新；design.md §11 回填 Phase 0 数据。

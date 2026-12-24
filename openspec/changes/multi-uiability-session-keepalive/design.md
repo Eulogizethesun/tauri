@@ -990,3 +990,30 @@ ohos_close_action(
 平台行为支持方案 B 语义（“一个 UIAbility 被关闭后，其他 UIAbility 实例继续存活”）；Phase 0 暴露的
 4 个应用层缺陷面（白屏/会话死亡、重启不可恢复 E4、托盘随主会话移除 E6、死会话关闭绕过拦截 E7）
 均已在 D3–D11 设计中覆盖。进入 Phase 1；R1/OQ1 关闭，OQ4/OQ5 待 Phase 3 设备用例 B-10/B-11 复测。
+
+### 11.11 Phase 4 回填（2026-12-24）
+
+- OQ4/OQ5 关闭：Phase 3 设备 B-10（D11 分诊 + 插件复测）与 Phase 4 设备 B-11 已复测——主窗口
+  Alt+F4 与标题栏 ✕ 两种关闭路径均走 `PrepareToTerminate`（有存活独立窗时不置 `exit_state`、不派发
+  `ExitRequested`）→ `CloseRequested` → close-ability(main) → 主 Ability `terminateSelf` → 主指针提升
+  到存活 stage → `onDestroy` 交接会话；存活窗口保持可交互（物理点击/桥接调用成功）；最后一个窗口
+  关闭时 `ExitRequested` → `Exit` → 最终 teardown，进程退出无残留。B-12 ≥20 分钟存活复验通过。
+- 复核修复：Phase 4 独立复核确认全部 11 项修复（close-ability 显式目标、primary 提升排除终止中 stage、
+  terminateAll 每步超时、recoverExistingSession 等待、BridgeHost.dispose 同步释放、propagatePrimaryPromotion、
+  StatusbarPlugin 异步后复检、PrepareToTerminate 主交接、close-ability in-flight 忽略、tao SessionGone
+  不锁死、Retry 有界）成立，无阻塞问题；非阻塞项记入已知限制。
+- 回归证据：见 test-plan.md §4 与 `doc/OHOS窗口遗留问题.md` 问题九「验证」小节。
+- RunAll 全量回归（4.1，12-24）：`Total: 388 | Pass: 376 | Fail: 0 | Skip: 12`，与基线一致。
+  Option B 语义下独立 UIAbility 实例在主窗关闭后继续存活：3 个创建独立 UIAbility 窗口的用例
+  （`window-ops.ts` 两个 + `core.ts` transparent 用例）不再在用例结束时关闭派生实例（跑完
+  RunAll 后主窗 + 3 个实例保留，由人工逐个关闭）；`zombieCloseTests` 在 `allTests` 中前置
+  （先于任何 UIAbility 派生），`ut_main_window_close_prevented_keeps_accounting` 在检测到残留
+  派生实例时显式 skip，并在验证期间用 `__TAURI_TEST_EXIT_CONFIRM_SUPPRESS__` 抑制 demo 的
+  确认退出弹窗（详见 test-plan.md §4）。
+- 手动套件（4.2，12-24，2in1 `3QC0124C03000791`）：全量 230 例 `PASS 199 / FAIL 22 / INFRA 9`；
+  31 条非绿复验 28 条 PASS（环境自愈：通知权限/定位授权/定位总开关/hilog 级别；M27-03 ③ 按 30 分钟
+  兜底口径改判据；M04 夹具/侧栏判位修；M01-07 随 Quit 修复 PASS；M14-08 暴露的 Quit 白屏真缺陷已修
+  ——进程级退出闩锁 `BridgeHostRegistry.markProcessExiting()`，18:35 HAP 3/4 PASS）。暂挂 3 条
+  （M01-03 ④ 假红已改精确匹配、M01-09、M14-08 第 4 次）均因平台侧 SCB `AppClientNotifier` 表满
+  50 条僵尸 pid 不回收（托盘点击回调不到应用，卸载重装不清表，需重启设备）→ 待设备重启后复验。
+  debug 换装段 M15-02 三链全过。详见 test-plan.md §4 与 `doc/OHOS窗口遗留问题.md` 问题九「验证」。
