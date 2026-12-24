@@ -143,21 +143,31 @@ ArkTS 改动后一律清 `oh_modules` + CompileArkTS 缓存重建（R6）。
 
 ## 3. Phase 3 — 插件分诊实现 + 重启恢复 + 深链
 
-- [ ] 3.1 按 design D11 清单逐项处理 ArkTS 插件：menu（`MenuPlugin`/`menu.ets` primary 重绑与
+- [x] 3.1 按 design D11 清单逐项处理 ArkTS 插件：menu（`MenuPlugin`/`menu.ets` primary 重绑与
       预定义动作）、statusbar（`StatusbarPlugin`/`StatusBarUtils` 重新 claim 与点击恢复）、
       files/notification/system-state+NowPlaying/accessibility/account/resource/url/permission/
       updater/autostart/navigation/webview 的动态 primary 或 primary 窗口回退；clipboard/audio/
-      fault-injection 核对无需改
-- [ ] 3.2 Rust 侧插件主窗口假设核对（menu/statusbar/app-control/window/files 客户端
-      `session_generation`/`is_active()` 在交接后保持有效；`tao` 焦点路由主窗口假设）
-- [ ] 3.3 `NativeAbility.onCreate` 活跃会话检测（D10）：在 `publishStorage("moduleName"/"loadMode")`
+      fault-injection 核对无需改（已改：menu `showAbility`/退出执行器改 `restoreWindow`/`terminateAllAbilityWindows`、
+      statusbar `onLifecycle('ui-context-ready')` 重绑 `addToStatusBar` + `iconClickHandler` 恢复 primary 窗、
+      resource 重推 `resourceManager`、webview `get-url` 按 id 回退；其余逐项审计已用动态 primary 或无需改）
+- [x] 3.2 Rust 侧插件主窗口假设核对（menu/statusbar/app-control/window/files 客户端
+      `session_generation`/`is_active()` 在交接后保持有效；`tao` 焦点路由主窗口假设）（审计结论：
+      `bind_generation` 对比 `session_generation` 会话创建时设定、交接不变；无 window-0 假设；
+      tao 焦点按 window id 路由，无需改）
+- [x] 3.3 `NativeAbility.onCreate` 活跃会话检测（D10）：在 `publishStorage("moduleName"/"loadMode")`
       与 `initializeSession`/`ProcessInitializer.initialize`/`WindowManager.init` **之前**判断
       （判据 = `findActiveSessionIdForModule` 存在或 `hasLiveUIAbilityWindows()`，**不用**
       `isInitialized()`）；不重复 `prepare/init`、不覆盖 `WindowManager.context`；跳过
-      `loadWindowStageContent`；`restorePrimaryWindow()` + `terminateSelf()`
-- [ ] 3.4 深链/want：恢复路径写入 `latestWantUri`（或按 OQ3 处理）；不丢 URI
-- [ ] 3.5 `NativeWindowAbility` 恢复路径与活跃会话的交互核对
-- [ ] 3.6 设备验证：B-3/B-8/B-9/B-10
+      `loadWindowStageContent`；`restorePrimaryWindow()` + `terminateSelf()`（实现为
+      `deferToExistingSession` + `setTimeout(0)` 二次校验 `recoverExistingSession`，竞态回退走正常
+      初始化并重放 `deferredWindowStage`；LocalUnit 62/62 通过）
+- [x] 3.4 深链/want：恢复路径写入 `latestWantUri`（或按 OQ3 处理）；不丢 URI（`deferToExistingSession`
+      与 `onNewWant` 延迟分支均写 `setLatestWantUri`；事件转发按 OQ3 后续）
+- [x] 3.5 `NativeWindowAbility` 恢复路径与活跃会话的交互核对（审计：独立窗恢复走
+      `WindowManager.restoreWindow`，无新建 Ability；与 D10 无冲突）
+- [x] 3.6 设备验证：B-3/B-8/B-9/B-10（12-24 真机全过：B-3 存活窗建/关独立窗+Float；B-8 重启动
+      D10 恢复 primary 并 `terminateSelf`；B-9 深链进 D10 路径 URI 写 `latestWantUri`（OQ3）；
+      B-10 window/menu/tray/statusbar 含真点托盘图标 `iconClickHandler` 恢复 primary 窗）
 
 ## 4. Phase 4 — 全量回归、文档与验收
 
