@@ -1011,9 +1011,10 @@ ohos_close_action(
   派生实例时显式 skip，并在验证期间用 `__TAURI_TEST_EXIT_CONFIRM_SUPPRESS__` 抑制 demo 的
   确认退出弹窗（详见 test-plan.md §4）。
 - 手动套件（4.2，12-24，2in1 `3QC0124C03000791`）：全量 230 例 `PASS 199 / FAIL 22 / INFRA 9`；
-  31 条非绿复验 28 条 PASS（环境自愈：通知权限/定位授权/定位总开关/hilog 级别；M27-03 ③ 按 30 分钟
+  31 条非绿复验全部 PASS（环境自愈：通知权限/定位授权/定位总开关/hilog 级别；M27-03 ③ 按 30 分钟
   兜底口径改判据；M04 夹具/侧栏判位修；M01-07 随 Quit 修复 PASS；M14-08 暴露的 Quit 白屏真缺陷已修
-  ——进程级退出闩锁 `BridgeHostRegistry.markProcessExiting()`，18:35 HAP 3/4 PASS）。暂挂 3 条
-  （M01-03 ④ 假红已改精确匹配、M01-09、M14-08 第 4 次）均因平台侧 SCB `AppClientNotifier` 表满
-  50 条僵尸 pid 不回收（托盘点击回调不到应用，卸载重装不清表，需重启设备）→ 待设备重启后复验。
-  debug 换装段 M15-02 三链全过。详见 test-plan.md §4 与 `doc/OHOS窗口遗留问题.md` 问题九「验证」。
+  ——进程级退出闩锁 `BridgeHostRegistry.markProcessExiting()`，18:35 HAP 3/4 PASS；重启前被平台侧
+  SCB `AppClientNotifier` 表满 50 条僵尸 pid 阻塞的 3 条——M01-03 ④ 假红已改精确匹配、M01-09、
+  M14-08 第 4 次——在设备重启后复验全 PASS：M01-03 48.0s、M01-09 21.5s、M14-08 连跑 3 轮
+  23.6/23.9/23.5s）。debug 换装段 M15-02 三链全过。详见 test-plan.md §4 与
+  `doc/OHOS窗口遗留问题.md` 问题九「验证」。

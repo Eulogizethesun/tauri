@@ -84,7 +84,7 @@
 - 手动套件（4.2，hypium，2in1 `3QC0124C03000791`，release HAP `phase4-demo.hap` 18:35 构建 /
   debug HAP `phase4-debug-demo-devtools.hap` 19:05 构建）：
   - 全量轮（12-24，230 例）：`PASS 199 / FAIL 22 / INFRA 9`（INFRA = exit2 基建错，非判据红）。
-  - 31 条非绿复验：28 条复跑 PASS；3 条暂挂待设备重启（平台侧托盘点击通道失效，见下）。
+  - 31 条非绿复验：全部 31 条复跑 PASS（28 条重启前复跑，3 条重启设备清平台表后复验，见下）。
     - 环境自愈（`run_all.py` 跑前 + 例前守卫）：通知权限被翻关 → `ensure_notification_granted()`
       （已允许 no-op；denied 则卸载重装 + 弹窗授予）；hilog 全局级别残留 D → 跑前复原 I；
       LOCATION 授权 → `ensure_location_granted()`；系统定位总开关 OFF → `ensure_location_switch_on()`
@@ -104,14 +104,14 @@
       `NativeAbility.onDestroy` 最终 teardown 分支、`finalizeSessionNow()` 置位，`onCreate` 顶部与
       `recoverExistingSession` 检查后 `terminateLaunchInExitingProcess()`。LocalUnit 62/62；18:35 HAP
       上 M14-08 连续 3/4 次 PASS。
-  - 暂挂 3 条（平台侧 SCB `AppClientNotifier.clientProxyMap` 上限 50 条僵尸 pid 不回收，托盘图标
-    点击/右键菜单回调到不了应用；`Register client pid fail: out of range`；卸载重装不清表，恢复需重启
-    设备，本轮纪律不允许杀 SCB/重启）：
+  - 平台侧 SCB `AppClientNotifier.clientProxyMap` 饱和（上限 50 条僵尸 pid 不回收，托盘图标点击/
+    右键菜单回调到不了应用，`Register client pid fail: out of range`；卸载重装不清表，恢复需重启设备；
+    非本次回归）：重启前复跑时阻塞的 3 条在设备重启后全部 PASS——
     - M01-03：④「菜单未关闭」为假红（子串匹配 `Cut` 命中桌面图标标签 `Cutrune`）→ 已改精确文本匹配
-      `config.menu_key_present()`（m01.py / m14.py）；①②③ 需托盘右键菜单回调，待设备重启后复验。
-    - M01-09：② 托盘图标点击回调被 SCB 拒绝；待设备重启后复验。
-    - M14-08：新 HAP 上 3/4 次 PASS，第 4 次失败 = SCB 饱和（无 ExitRequested，`gone=False`）；待设备
-      重启后复验。
+      `config.menu_key_present()`（m01.py / m14.py）；19:31 重启后复验 PASS 48.0s（①②③④ 全过）。
+    - M01-09：② 托盘图标点击回调被 SCB 拒绝；19:32 重启后复验 PASS 21.5s（①② 全过）。
+    - M14-08：新 HAP 上重启前 3/4 次 PASS（第 4 次失败 = SCB 饱和）；19:32–19:33 重启后连跑 3 轮
+      全 PASS（23.6 / 23.9 / 23.5s，gone=True，ExitRequested + Kill Reason 全在）。
   - debug 换装段（M15-02）：19:05 debug HAP 三链全过（绿 PASS / 红臂 FAIL(expected) exit=1 / 绿2 PASS）。
 - 证据：hilog 关键日志（session id、primary 提升、onDestroy、on_primary_stage_promoted、
   close-ability、terminateAll、ExitRequested）、设备截图（主线程读取）、必要时 `aa dump`。
