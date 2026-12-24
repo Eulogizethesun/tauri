@@ -134,11 +134,42 @@ use tauri_runtime::ActivationPolicy;
 #[cfg(target_env = "ohos")]
 pub use tauri_runtime::OHOSWindowKind;
 
+/// OHOS: N-API main-thread `Env` captured by [`set_ohos_env`], mirroring
+/// `crates/tauri/src/ohos.rs::main_thread_env`. Stored as the raw pointer
+/// (non-owning, main-thread-only) so the close path can reconstruct the `Env`
+/// for `AppControlExt::close_ability` without threading it through the event
+/// loop context. A null pointer means `set_ohos_env` has not run yet.
+#[cfg(target_env = "ohos")]
+static OHOS_MAIN_THREAD_ENV: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+  std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// OHOS: the `OpenHarmonyApp` handle captured by [`set_ohos_app`] so the close
+/// path can call `AppControlExt::close_ability` (main-Ability `terminateSelf`
+/// during a multi-UIAbility handoff, design D8/D9).
+#[cfg(target_env = "ohos")]
+static OHOS_APP: Mutex<Option<openharmony_ability::OpenHarmonyApp>> = Mutex::new(None);
+
+/// Returns the recorded N-API main-thread `Env`, if [`set_ohos_env`] has run.
+/// The handle borrows the raw main-thread `Env`; it must only be used on the
+/// N-API main thread.
+#[cfg(target_env = "ohos")]
+fn ohos_main_thread_env() -> Option<openharmony_ability::napi_ohos::Env> {
+  let raw = OHOS_MAIN_THREAD_ENV.load(Ordering::Acquire);
+  if raw.is_null() {
+    None
+  } else {
+    Some(openharmony_ability::napi_ohos::Env::from_raw(
+      raw as *mut _,
+    ))
+  }
+}
+
 /// Publishes the N-API main-thread `Env` captured by the runtime's NAPI init
 /// entry to wry and tao for their synchronous bridge calls. Must be called
 /// before any webview build or exit-chain terminate can run.
 #[cfg(target_env = "ohos")]
 pub fn set_ohos_env(env: &openharmony_ability::napi_ohos::Env) {
+  OHOS_MAIN_THREAD_ENV.store(env.raw() as *mut std::ffi::c_void, Ordering::Release);
   wry::set_ohos_env(env);
   tao::platform::ohos::set_ohos_main_thread_env(env);
 }
@@ -149,6 +180,12 @@ pub fn set_ohos_env(env: &openharmony_ability::napi_ohos::Env) {
 /// `WindowClient`/bridge runtime, not through a global client here.
 #[cfg(target_env = "ohos")]
 pub fn set_ohos_app(app: &openharmony_ability::OpenHarmonyApp) {
+  // Keep the app handle for the close path's `close-ability` call (design D8:
+  // closing the main window with surviving UIAbility windows terminates only
+  // the main Ability). Idempotent: a repeated init overwrites the clone.
+  *OHOS_APP
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(app.clone());
   // Register the Rust-side WebView bridge plugin. `WebviewClient::create`
   // (called from wry's webview builder) is a bridge call routed through
   // `WebviewBridgePlugin`; the ArkTS counterpart (`WebviewPlugin`) is already
@@ -239,6 +276,7 @@ use std::{
     Arc, Mutex, Weak,
   },
   thread::{current as current_thread, ThreadId},
+  time::{Duration, Instant},
 };
 
 /// The identifier of a webview within the runtime.
@@ -423,6 +461,18 @@ pub struct Context<T: UserEvent> {
   /// happen on the event-loop thread.
   #[cfg(target_env = "ohos")]
   ohos_pending_close: Arc<Mutex<HashSet<WindowId>>>,
+  /// OHOS: close-ability in-flight attempts (design D8 CloseAbilityOnly path).
+  /// Closing the main window while other UIAbility windows survive dispatches
+  /// the `close-ability` bridge action (main Ability `terminateSelf`) and
+  /// records the attempt here with an `attempt_id` + deadline. The attempt is
+  /// taken by the system-destroy confirmation (`on_window_close_ohos`); a
+  /// synchronous bridge failure removes it immediately and an async
+  /// `terminateSelf` failure is handled by the deadline expiry (see
+  /// [`ohos_clear_expired_close_ability_attempts`]), so a stale entry can
+  /// never turn a later user close into a destruction loopback. All mutations
+  /// happen on the event-loop thread.
+  #[cfg(target_env = "ohos")]
+  ohos_close_ability_pending: Arc<Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>>,
 }
 
 impl<T: UserEvent> Context<T> {
@@ -3699,6 +3749,8 @@ impl<T: UserEvent> Wry<T> {
       ohos_main_window_registry: Default::default(),
       #[cfg(target_env = "ohos")]
       ohos_pending_close: Default::default(),
+      #[cfg(target_env = "ohos")]
+      ohos_close_ability_pending: Default::default(),
     };
 
     Ok(Self {
@@ -4077,6 +4129,8 @@ where
   let ohos_main_window_registry = runtime.context.ohos_main_window_registry.clone();
   #[cfg(target_env = "ohos")]
   let ohos_pending_close = runtime.context.ohos_pending_close.clone();
+  #[cfg(target_env = "ohos")]
+  let ohos_close_ability_pending = runtime.context.ohos_close_ability_pending.clone();
 
   move |event, event_loop, control_flow| {
     // OHOS (issue Eulogizethesun/tauri#255): a failed destroy dispatch
@@ -4089,6 +4143,12 @@ where
     // still-alive window).
     #[cfg(target_env = "ohos")]
     ohos_clear_failed_destroy_guards(&windows, &ohos_pending_close);
+    // OHOS (design D8): expire close-ability attempts whose system destroy
+    // loopback never arrived (async terminateSelf failure) before any event
+    // dispatch, so the stale pending close marker cannot misroute the next
+    // user close.
+    #[cfg(target_env = "ohos")]
+    ohos_clear_expired_close_ability_attempts(&ohos_pending_close, &ohos_close_ability_pending);
     for p in plugins.lock().unwrap().iter_mut() {
       let prevent_default = p.on_event(
         &event,
@@ -4104,6 +4164,8 @@ where
           ohos_main_window_registry: ohos_main_window_registry.clone(),
           #[cfg(target_env = "ohos")]
           ohos_pending_close: ohos_pending_close.clone(),
+          #[cfg(target_env = "ohos")]
+          ohos_close_ability_pending: ohos_close_ability_pending.clone(),
           #[cfg(feature = "tracing")]
           active_tracing_spans: active_tracing_spans.clone(),
         },
@@ -4126,6 +4188,8 @@ where
         ohos_main_window_registry: ohos_main_window_registry.clone(),
         #[cfg(target_env = "ohos")]
         ohos_pending_close: ohos_pending_close.clone(),
+        #[cfg(target_env = "ohos")]
+        ohos_close_ability_pending: ohos_close_ability_pending.clone(),
         #[cfg(feature = "tracing")]
         active_tracing_spans: active_tracing_spans.clone(),
       },
@@ -4152,6 +4216,11 @@ pub struct EventLoopIterationContext<'a, T: UserEvent> {
   /// guard), threaded to the close path like the registry above.
   #[cfg(target_env = "ohos")]
   pub ohos_pending_close: Arc<Mutex<HashSet<WindowId>>>,
+  /// OHOS: close-ability in-flight attempts with `attempt_id` + deadline
+  /// (design D8 CloseAbilityOnly path), threaded to the close path like the
+  /// pending-close set above.
+  #[cfg(target_env = "ohos")]
+  pub ohos_close_ability_pending: Arc<Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>>,
   #[cfg(feature = "tracing")]
   pub active_tracing_spans: ActiveTraceSpanStore,
 }
@@ -5308,6 +5377,8 @@ fn handle_event_loop<T: UserEvent>(
     ohos_main_window_registry,
     #[cfg(target_env = "ohos")]
     ohos_pending_close,
+    #[cfg(target_env = "ohos")]
+    ohos_close_ability_pending,
     #[cfg(feature = "tracing")]
     active_tracing_spans,
   } = context;
@@ -5531,6 +5602,7 @@ fn handle_event_loop<T: UserEvent>(
                   exit_state: exit_state.clone(),
                   ohos_main_window_registry: ohos_main_window_registry.clone(),
                   ohos_pending_close: ohos_pending_close.clone(),
+                  ohos_close_ability_pending: ohos_close_ability_pending.clone(),
                   control_flow,
                 },
                 window_id,
@@ -5569,6 +5641,7 @@ fn handle_event_loop<T: UserEvent>(
                   exit_state: exit_state.clone(),
                   ohos_main_window_registry: ohos_main_window_registry.clone(),
                   ohos_pending_close: ohos_pending_close.clone(),
+                  ohos_close_ability_pending: ohos_close_ability_pending.clone(),
                   control_flow,
                 },
                 window_id,
@@ -5650,6 +5723,7 @@ fn handle_event_loop<T: UserEvent>(
               exit_state: exit_state.clone(),
               ohos_main_window_registry: ohos_main_window_registry.clone(),
               ohos_pending_close: ohos_pending_close.clone(),
+              ohos_close_ability_pending: ohos_close_ability_pending.clone(),
               control_flow,
             },
             id,
@@ -5671,6 +5745,7 @@ fn handle_event_loop<T: UserEvent>(
               exit_state: exit_state.clone(),
               ohos_main_window_registry: ohos_main_window_registry.clone(),
               ohos_pending_close: ohos_pending_close.clone(),
+              ohos_close_ability_pending: ohos_close_ability_pending.clone(),
               control_flow,
             },
             id,
@@ -5760,17 +5835,20 @@ fn on_window_close(window_id: WindowId, windows: Arc<WindowsStore>) {
   }
 }
 
-/// Shared context for the OHOS close path (design D1/D2 rework): everything
-/// the dispatch/initiate/confirm helpers need, bundled so each helper stays
-/// under its line budget. Built fresh per event-loop arm (the `&mut
-/// ControlFlow` reborrow ends with the arm).
-#[cfg(target_env = "ohos")]
+/// Shared context for the OHOS close path (design D1/D2/D8): everything the
+/// dispatch/initiate/confirm helpers need, bundled so each helper stays under
+/// its line budget. Built fresh per event-loop arm (the `&mut ControlFlow`
+/// reborrow ends with the arm). Compiled on every target so the host UTs can
+/// drive the confirmation executor and the exit gate directly; the runtime
+/// callers are OHOS-only.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 struct OhosCloseCtx<'a, T: UserEvent> {
   callback: &'a mut (dyn FnMut(RunEvent<T>) + 'static),
   windows: Arc<WindowsStore>,
   exit_state: Arc<ExitState>,
   ohos_main_window_registry: Arc<Mutex<HashMap<WindowId, bool>>>,
   ohos_pending_close: Arc<Mutex<HashSet<WindowId>>>,
+  ohos_close_ability_pending: Arc<Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>>,
   control_flow: &'a mut ControlFlow,
 }
 
@@ -5796,6 +5874,190 @@ fn ohos_pending_close_take(set: &Mutex<HashSet<WindowId>>, id: &WindowId) -> boo
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .remove(id)
+}
+
+/// OHOS close-ability in-flight attempt (design D8 CloseAbilityOnly path): a
+/// main-Ability `close-ability` bridge call was dispatched and the system
+/// `WindowDestroy(0)` loopback has not been observed yet. `attempt_id`
+/// correlates the dispatch/confirmation logs; `deadline` bounds how long the
+/// entry may stay live.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OhosCloseAbilityAttempt {
+  attempt_id: u64,
+  deadline: Instant,
+}
+
+/// How long a `close-ability` attempt stays live while waiting for the system
+/// destroy loopback. `terminateSelf` failures are only logged on the ArkTS
+/// side (no failure event reaches Rust), so the entry expires on its own: a
+/// stale pending close marker must never turn a later user close into a
+/// destruction loopback.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+const OHOS_CLOSE_ABILITY_ATTEMPT_TTL: Duration = Duration::from_secs(5);
+
+/// Monotonic attempt id for the close-ability dispatch logs (design D8).
+#[cfg(target_env = "ohos")]
+static OHOS_CLOSE_ABILITY_ATTEMPT_SEQ: std::sync::atomic::AtomicU64 =
+  std::sync::atomic::AtomicU64::new(1);
+
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_close_ability_attempt_insert(
+  map: &Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>,
+  window_id: &WindowId,
+  attempt: OhosCloseAbilityAttempt,
+) {
+  map
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .insert(*window_id, attempt);
+}
+
+/// Whether the window has a LIVE (unexpired) close-ability attempt. Peek only:
+/// the loopback CloseRequested must still find the attempt when it arrives,
+/// and `on_window_close_ohos` takes it at confirmation time.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_close_ability_attempt_is_live(
+  map: &Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>,
+  window_id: &WindowId,
+  now: Instant,
+) -> bool {
+  map
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .get(window_id)
+    .is_some_and(|attempt| now < attempt.deadline)
+}
+
+/// Takes the attempt only while it is still live. An expired attempt is
+/// removed and reads as absent, so it can never be reported as a confirmed
+/// close.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_close_ability_attempt_take(
+  map: &Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>,
+  window_id: &WindowId,
+  now: Instant,
+) -> Option<OhosCloseAbilityAttempt> {
+  let mut guard = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+  match guard.get(window_id) {
+    Some(attempt) if now < attempt.deadline => guard.remove(window_id),
+    Some(_) => {
+      guard.remove(window_id);
+      None
+    }
+    None => None,
+  }
+}
+
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_close_ability_attempt_remove(
+  map: &Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>,
+  window_id: &WindowId,
+) -> Option<OhosCloseAbilityAttempt> {
+  map
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .remove(window_id)
+}
+
+/// Removes every expired attempt and returns the removed window ids so the
+/// caller can drop their pending-close markers and log the expiry.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_close_ability_attempt_clear_expired(
+  map: &Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>,
+  now: Instant,
+) -> Vec<WindowId> {
+  let mut guard = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+  let expired: Vec<WindowId> = guard
+    .iter()
+    .filter(|(_, attempt)| now >= attempt.deadline)
+    .map(|(id, _)| *id)
+    .collect();
+  for id in &expired {
+    guard.remove(id);
+  }
+  expired
+}
+
+/// OHOS: drops expired close-ability attempts together with their
+/// pending-close markers (design D8 failure fallback). Called from the
+/// event-loop prelude (before any event dispatch) and from
+/// `on_close_requested_ohos` right before its in-flight take, mirroring
+/// `ohos_clear_failed_destroy_guards`.
+#[cfg(target_env = "ohos")]
+fn ohos_clear_expired_close_ability_attempts(
+  pending_close: &Mutex<HashSet<WindowId>>,
+  close_ability_pending: &Mutex<HashMap<WindowId, OhosCloseAbilityAttempt>>,
+) {
+  let expired = ohos_close_ability_attempt_clear_expired(close_ability_pending, Instant::now());
+  for window_id in expired {
+    let _ = ohos_pending_close_take(pending_close, &window_id);
+    log::warn!(
+      "[wry] close-ability attempt for runtime window {} expired without a system destroy loopback -- pending cleared, the next user close will be dispatched fresh",
+      window_id.as_u32()
+    );
+  }
+}
+
+/// OHOS close dispatcher action (design D8, pure).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OhosCloseAction {
+  /// Last live window (or a teardown already in flight): run the generalized
+  /// exit gate (ExitRequested veto, teardown, `ControlFlow::Exit`).
+  ExitGate,
+  /// Main UIAbility root with other live UIAbility windows: terminate only
+  /// the main Ability (`close-ability`) and let the bridge session survive.
+  CloseAbilityOnly,
+  /// Any other non-last window: existing destroy-window initiator.
+  DestroyWindow,
+}
+
+/// Decision table (design D8): `(registry_says_main, os_window_id,
+/// other_live_windows, exit_in_flight)`.
+///
+/// - `exit_in_flight` -> `ExitGate` (merge into the teardown already in
+///   flight; the gate dedups `ExitRequested` through `exit_state`).
+/// - `!other_live_windows` -> `ExitGate` (the last window of any kind exits
+///   through the generalized gate, keeping `prevent_exit`).
+/// - `other_live_windows && registry_says_main && os_window_id == Some(0)` ->
+///   `CloseAbilityOnly` (main Ability `terminateSelf`, no app exit).
+/// - everything else (independent UIAbility root, Float/SubWindow child) ->
+///   `DestroyWindow`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_close_action(
+  registry_says_main: bool,
+  os_window_id: Option<i64>,
+  other_live_windows: bool,
+  exit_in_flight: bool,
+) -> OhosCloseAction {
+  if exit_in_flight {
+    OhosCloseAction::ExitGate
+  } else if !other_live_windows {
+    OhosCloseAction::ExitGate
+  } else if registry_says_main && os_window_id == Some(0) {
+    OhosCloseAction::CloseAbilityOnly
+  } else {
+    OhosCloseAction::DestroyWindow
+  }
+}
+
+/// OHOS: `other_live_windows` of the D8 decision table, pure. Counts only
+/// other live UIAbility ROOT windows (registry `true`: main window /
+/// independent UIAbility windows) present in `live_window_ids`. Float/SubWindow
+/// children (registry `false`) are NOT counted: they are attached to their
+/// owning UIAbility stage and the system destroys them together with it. An
+/// id missing from the registry reads as non-root, matching
+/// `ohos_registry_is_main`.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_other_live_uiability_windows(
+  live_window_ids: &HashSet<WindowId>,
+  registry: &HashMap<WindowId, bool>,
+  exclude: &WindowId,
+) -> bool {
+  live_window_ids
+    .iter()
+    .any(|id| id != exclude && registry.get(id).copied().unwrap_or(false))
 }
 
 /// OHOS failure-side complement of the in-flight close guard (issue
@@ -5893,11 +6155,14 @@ fn ohos_clear_pending_close_for_failures(
 ///
 /// Everything else dispatches CloseRequested to the app (first veto level);
 /// on veto the close ends with all accounting intact. Unvetoed, the window is
-/// split by kind: the UIAbility root goes through the exit gate (design D1),
-/// any other window (sub-window or spawned UIAbility instance) only gets the
-/// destroy request dispatched -- the store/registry entries and the Destroyed
-/// event move to the confirmation executor, so a failed bridge call leaves the
-/// accounting matching the still-alive window (report zombie fix, D3).
+/// routed by `ohos_close_action` (design D8): the last window (any kind) goes
+/// through the generalized exit gate; the main UIAbility root with other live
+/// UIAbility windows terminates only the main Ability (`CloseAbilityOnly` ->
+/// `close-ability`, session survives); any other window (Float/SubWindow child
+/// or independent UIAbility root) only gets the destroy request dispatched --
+/// the store/registry entries and the Destroyed event move to the confirmation
+/// executor, so a failed bridge call leaves the accounting matching the
+/// still-alive window (report zombie fix, D3).
 #[cfg(target_env = "ohos")]
 fn on_close_requested_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
   // #255 review: drain the destroy-failure queue once more, immediately
@@ -5911,8 +6176,16 @@ fn on_close_requested_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wi
   // `ohos_initiate_destroy_ohos`. This shrinks the misread window to the
   // few instructions between this drain and the take.
   ohos_clear_failed_destroy_guards(&ctx.windows, &ctx.ohos_pending_close);
+  // Design D8: same placement for expired close-ability attempts (async
+  // terminateSelf failure) -- drop the stale marker before the in-flight take
+  // so this CloseRequested is dispatched to the app fresh.
+  ohos_clear_expired_close_ability_attempts(
+    &ctx.ohos_pending_close,
+    &ctx.ohos_close_ability_pending,
+  );
 
-  // In-flight guard: this CloseRequested is the destruction loopback.
+  // In-flight guard: this CloseRequested is the destruction loopback (both
+  // the destroy-window path and the close-ability path register here).
   if ohos_pending_close_take(&ctx.ohos_pending_close, &window_id) {
     log::info!("[wry] CloseRequested for in-flight window: destruction loopback (confirmation)");
     on_window_close_ohos(ctx, window_id);
@@ -5954,35 +6227,145 @@ fn on_close_requested_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wi
   ohos_dispatch_close_ohos(ctx, window_id);
 }
 
-/// Reads the registry + the OS window id and routes an unvetoed close to the
-/// main-window gate or the sub-window initiator. Registry read strictly
-/// precedes any removal (design "先读后摘", coexists with the #247 Err-path
-/// removal). The registry alone is not sufficient as the root test:
-/// `ohos_record_main_window` writes `true` for EVERY UIAbility-kind window
-/// (spawned instances included), and only the id-0 root's destruction equals
-/// app termination -- gating on the registry alone would tear down the whole
-/// app when a secondary UIAbility window closes (multi-UIAbility regression).
+/// Unvetoed close dispatcher (design D2/D8): reads the registry, the OS window
+/// id, the other-live-UIAbility-roots flag and the exit-in-flight flag, then
+/// routes through the pure `ohos_close_action` decision table:
+/// `ExitGate` -> generalized last-window gate, `CloseAbilityOnly` -> main
+/// Ability `close-ability`, `DestroyWindow` -> destroy-window initiator.
+/// Registry read strictly precedes any removal (design "先读后摘", coexists
+/// with the #247 Err-path removal). The registry alone is not sufficient as
+/// the root test: `ohos_record_main_window` writes `true` for EVERY
+/// UIAbility-kind window (spawned instances included), so the main Ability is
+/// identified by `registry_says_main && os_window_id == Some(0)`; with other
+/// live UIAbility windows that is a handoff close (session survives), without
+/// them it is the last window and the exit gate runs.
 #[cfg(target_env = "ohos")]
 fn ohos_dispatch_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
+  ohos_route_close_ohos(ctx, window_id);
+}
+
+/// Shared routing core of the two OHOS close initiators (`on_close_requested_ohos`
+/// after its app-facing veto dispatch, and `ohos_destroy_message_ohos` which
+/// skips that dispatch): `ohos_close_action` -> the matching executor.
+#[cfg(target_env = "ohos")]
+fn ohos_route_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
   use tao::platform::ohos::WindowExtOpenHarmony;
 
   let registry_says_main = ohos_registry_is_main(&ctx.ohos_main_window_registry, &window_id);
-  let os_window_id = ctx
-    .windows
-    .0
-    .borrow()
-    .get(&window_id)
-    .and_then(|w| w.inner.as_ref())
-    .and_then(|w| w.window_id());
+  let (os_window_id, label, other_live_windows) = {
+    let windows_ref = ctx.windows.0.borrow();
+    let os_window_id = windows_ref
+      .get(&window_id)
+      .and_then(|w| w.inner.as_ref())
+      .and_then(|w| w.window_id());
+    let label = windows_ref.get(&window_id).map(|w| w.label.clone());
+    let live_window_ids: HashSet<WindowId> = windows_ref.keys().copied().collect();
+    drop(windows_ref);
+    let registry = ctx
+      .ohos_main_window_registry
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let other_live_windows =
+      ohos_other_live_uiability_windows(&live_window_ids, &registry, &window_id);
+    (os_window_id, label, other_live_windows)
+  };
+  let exit_in_flight = ctx.exit_state.0.load(Ordering::SeqCst);
 
-  if registry_says_main && os_window_id == Some(0) {
-    let label = match ctx.windows.0.borrow().get(&window_id) {
-      Some(w) => w.label.clone(),
-      None => return,
-    };
-    ohos_main_window_close_gate(ctx, window_id, label);
-  } else {
-    ohos_initiate_destroy_ohos(ctx, window_id);
+  match ohos_close_action(
+    registry_says_main,
+    os_window_id,
+    other_live_windows,
+    exit_in_flight,
+  ) {
+    OhosCloseAction::ExitGate => {
+      let Some(label) = label else {
+        return;
+      };
+      ohos_main_window_close_gate(ctx, window_id, label);
+    }
+    OhosCloseAction::CloseAbilityOnly => ohos_initiate_close_ability_ohos(ctx, window_id),
+    OhosCloseAction::DestroyWindow => ohos_initiate_destroy_ohos(ctx, window_id),
+  }
+}
+
+/// OHOS main-Ability close initiator (design D8 `CloseAbilityOnly`): with
+/// other live UIAbility windows present, closing the main window terminates
+/// only the main UIAbility (`terminateSelf`) so the surviving windows keep
+/// running on the handed-off bridge session. No ExitRequested, no
+/// exit_state/control_flow change, no Destroyed -- the system
+/// `WindowDestroy(0)` loopback drives the confirmation through
+/// `on_close_requested_ohos` -> `on_window_close_ohos`.
+///
+/// In-flight guard: registers the window in `ohos_pending_close` (the loopback
+/// marker, same as the destroy-window path) plus a timed attempt entry. A
+/// repeated close while the attempt is live is a no-op (the pending stays for
+/// the loopback). A sync bridge failure (session unavailable / no target
+/// context) removes both registrations and warns -- the window stays alive and
+/// a later close retries. An async `terminateSelf` failure never reaches Rust:
+/// the attempt deadline (`OHOS_CLOSE_ABILITY_ATTEMPT_TTL`) expires the
+/// registration so a stale pending cannot misread the next user close.
+#[cfg(target_env = "ohos")]
+fn ohos_initiate_close_ability_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
+  use openharmony_ability_plugin_app_control::{AppControlExt, CloseAbilityRequest};
+
+  let now = Instant::now();
+  if ohos_close_ability_attempt_is_live(&ctx.ohos_close_ability_pending, &window_id, now) {
+    log::info!(
+      "[wry] close-ability already in flight for runtime window {} -- ignoring repeated close",
+      window_id.as_u32()
+    );
+    return;
+  }
+
+  let Some(env) = ohos_main_thread_env() else {
+    log::warn!(
+      "[wry] close-ability for runtime window {} skipped: main-thread env not captured yet",
+      window_id.as_u32()
+    );
+    return;
+  };
+  let app = OHOS_APP
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .clone();
+  let Some(app) = app else {
+    log::warn!(
+      "[wry] close-ability for runtime window {} skipped: OpenHarmony app handle not set",
+      window_id.as_u32()
+    );
+    return;
+  };
+
+  let attempt_id = OHOS_CLOSE_ABILITY_ATTEMPT_SEQ.fetch_add(1, Ordering::Relaxed);
+  let attempt = OhosCloseAbilityAttempt {
+    attempt_id,
+    deadline: now + OHOS_CLOSE_ABILITY_ATTEMPT_TTL,
+  };
+  ohos_pending_close_insert(&ctx.ohos_pending_close, &window_id);
+  ohos_close_ability_attempt_insert(&ctx.ohos_close_ability_pending, &window_id, attempt);
+
+  let request = CloseAbilityRequest {
+    target: Some("main".to_string()),
+    window_id: None,
+  };
+  match app.close_ability(&env, request) {
+    Ok(()) => {
+      log::info!(
+        "[wry] close-ability dispatched for main window runtime={} (attempt_id={attempt_id}) -- waiting for system destroy loopback",
+        window_id.as_u32()
+      );
+    }
+    Err(error) => {
+      // Sync failure: the bridge call was rejected (session not ready, no
+      // target context, ...). The window is still alive: drop the in-flight
+      // registrations so the next user close is dispatched fresh.
+      let _ = ohos_pending_close_take(&ctx.ohos_pending_close, &window_id);
+      let _ = ohos_close_ability_attempt_remove(&ctx.ohos_close_ability_pending, &window_id);
+      log::warn!(
+        "[wry] close-ability failed for main window runtime={} (attempt_id={attempt_id}): {error} -- pending cleared, window stays alive",
+        window_id.as_u32()
+      );
+    }
   }
 }
 
@@ -6023,13 +6406,18 @@ fn ohos_dispatch_destroyed<T: UserEvent>(
   );
 }
 
-/// OHOS main-window (UIAbility root) close gate (design D1). The root window
-/// is the app root: its confirmed close must terminate the app through the
-/// `ExitRequested` veto and the #100 terminate chain
-/// (`ControlFlow::Exit` -> tao pending-exit -> `LoopDestroyed` -> app-control
-/// `terminate` -> `terminateSelf`) and must never dispatch the bridge's
-/// destroy-window (which rejects id 0 by design -- D5).
-#[cfg(target_env = "ohos")]
+/// OHOS last-window exit gate (design D1, generalized by D8). Reached whenever
+/// `ohos_close_action` returns `ExitGate`: the closed window is the LAST live
+/// window (any kind -- main UIAbility root, independent UIAbility root, or a
+/// Float/SubWindow child with no other UIAbility root alive), or a teardown is
+/// already in flight. Its confirmed close must terminate the app through the
+/// `ExitRequested` veto and the #100 terminate chain (`ControlFlow::Exit` ->
+/// tao pending-exit -> `LoopDestroyed` -> app-control `terminate` ->
+/// `terminateAllAbilityWindows`) and must never dispatch the bridge's
+/// destroy-window (which rejects id 0 by design -- D5). When the last window
+/// is an independent UIAbility root, that Ability is still alive at gate time;
+/// the exit chain's `terminate` terminates every remaining stage.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_main_window_close_gate<T: UserEvent>(
   ctx: OhosCloseCtx<'_, T>,
   window_id: WindowId,
@@ -6160,17 +6548,23 @@ fn ohos_initiate_destroy_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id:
   inner.close();
 }
 
-/// OHOS core of the destruction confirmation (design D2): the landing point
-/// for both confirmation channels -- (b) the ArkTS destruction loopback
-/// arriving as an in-flight CloseRequested, and (a) tao's Ok-resolve
-/// Destroyed re-emission (plus the MainEvent::WindowDestroy pairing arm, whose
-/// CloseRequested leg always runs the initiator first). Removes the store
-/// entry, drops the registry record, fires `Destroyed` (now truthful), and
-/// runs the all-closed exit check with the SUB-WINDOW semantics of design D6
-/// (the main-window arm never reaches here with accounting still present).
-/// Idempotent: a window already removed early-exits, so duplicate
-/// confirmations dispatch nothing.
-#[cfg(target_env = "ohos")]
+/// OHOS core of the destruction confirmation (design D2/D8): the landing point
+/// for both confirmation channels -- (b) the destruction loopback arriving as
+/// an in-flight CloseRequested (destroy-window path and the main-window
+/// close-ability path, whose system `WindowDestroy(0)` arrives as
+/// CloseRequested + Destroyed via tao's `handle_window_destroy`), and (a) tao's
+/// Ok-resolve Destroyed re-emission (plus the MainEvent::WindowDestroy pairing
+/// arm, whose CloseRequested leg always runs the initiator first). Removes the
+/// store entry, drops the registry record, clears both pending sets, fires
+/// `Destroyed` ONCE, and runs the all-closed exit check as a fallback (design
+/// D6/D8: if the last window was destroyed by the system without passing the
+/// gate, ExitRequested + Exit still fire once; `exit_state` dedups against a
+/// gate that already decided the exit). With surviving windows the check is
+/// `Noop` -- the main-window close-ability loopback lands here and leaves the
+/// session running. Idempotent: a window already removed early-exits, so
+/// duplicate confirmations (CloseRequested loopback + tao Destroyed) dispatch
+/// nothing.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
   let OhosCloseCtx {
     callback,
@@ -6178,12 +6572,24 @@ fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Windo
     exit_state,
     ohos_main_window_registry,
     ohos_pending_close,
+    ohos_close_ability_pending,
     control_flow,
   } = ctx;
 
-  // Take the in-flight registration (idempotent no-op for window-destroy-pair
-  // or legacy confirmations that arrive without a prior initiate).
+  // Take the in-flight registrations (idempotent no-op for window-destroy-pair
+  // or legacy confirmations that arrive without a prior initiate). The
+  // close-ability attempt is taken only while live: an expired entry reads as
+  // absent (the system destroy still cleans the window below).
   let _ = ohos_pending_close_take(&ohos_pending_close, &window_id);
+  if let Some(attempt) =
+    ohos_close_ability_attempt_take(&ohos_close_ability_pending, &window_id, Instant::now())
+  {
+    log::info!(
+      "[wry] close-ability loopback confirmed for runtime window {} (attempt_id={})",
+      window_id.as_u32(),
+      attempt.attempt_id
+    );
+  }
 
   // Remove window entry from WindowsStore (idempotent)
   let removed = windows.0.borrow_mut().remove(&window_id);
@@ -6216,8 +6622,12 @@ fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Windo
   // Fire WindowEvent::Destroyed -- only now is the OS window confirmed gone.
   ohos_dispatch_destroyed(callback, label, window_event_listeners);
 
-  // All-closed exit check (design D6 sub-window semantics). Unlike the old
-  // code, `exit_state` is only marked when the exit request passes: a vetoed
+  // All-closed exit check (design D6/D8 fallback). Normal last-window closes
+  // already decided the exit in the generalized gate; this fires only when the
+  // system destroyed the last window without passing the gate, and
+  // `exit_state` dedups it against a gate that already ran. With surviving
+  // windows (main-window close-ability loopback) the predicate is Noop.
+  // `exit_state` is only marked when the exit request passes: a vetoed
   // all-closed moment must leave the dedup guard clear for the next trigger.
   let is_empty = windows.0.borrow().is_empty();
   if ohos_all_closed_exit_predicate(is_empty, exit_state.0.load(Ordering::SeqCst))
@@ -6239,38 +6649,25 @@ fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Windo
   }
 }
 
-/// OHOS handler for `Message::Window(.., Destroy)`: the initiator side without
-/// a CloseRequested dispatch (upstream `destroy()` semantics skip the veto
-/// event). OHOS diverges from upstream's unconditional removal (design D4):
-/// real state first, so the removal moves to the confirmation executor. The
-/// root window still routes through the exit gate: destroying the ability root
-/// terminates the app, and that termination must stay subject to the app's
-/// exit veto.
+/// OHOS handler for `Message::Window(.., Destroy)` ONLY: the initiator side
+/// without a CloseRequested dispatch (upstream `destroy()` semantics skip the
+/// veto event). System-driven destruction (system `WindowDestroy` ->
+/// tao `MainEvent::WindowDestroy` -> `CloseRequested` + `Destroyed`) never
+/// reaches this handler; it lands in `on_close_requested_ohos` /
+/// `on_window_close_ohos`. OHOS diverges from upstream's unconditional removal
+/// (design D4): real state first, so the removal moves to the confirmation
+/// executor. Routing goes through the same `ohos_close_action` decision as the
+/// unvetoed close path (design D8) so this handler never runs a second gate of
+/// its own: the last window (any kind) exits through the generalized gate, the
+/// main UIAbility root with survivors terminates only the main Ability, and
+/// every other window gets the destroy-window initiator.
 #[cfg(target_env = "ohos")]
 fn ohos_destroy_message_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
-  use tao::platform::ohos::WindowExtOpenHarmony;
-
   let in_store = ctx.windows.0.borrow().contains_key(&window_id);
   if !in_store {
     return;
   }
-  let registry_says_main = ohos_registry_is_main(&ctx.ohos_main_window_registry, &window_id);
-  let os_window_id = ctx
-    .windows
-    .0
-    .borrow()
-    .get(&window_id)
-    .and_then(|w| w.inner.as_ref())
-    .and_then(|w| w.window_id());
-  if registry_says_main && os_window_id == Some(0) {
-    let label = match ctx.windows.0.borrow().get(&window_id) {
-      Some(w) => w.label.clone(),
-      None => return,
-    };
-    ohos_main_window_close_gate(ctx, window_id, label);
-  } else {
-    ohos_initiate_destroy_ohos(ctx, window_id);
-  }
+  ohos_route_close_ohos(ctx, window_id);
 }
 
 fn parse_proxy_url(url: &Url) -> Result<ProxyConfig> {
@@ -6295,8 +6692,9 @@ fn parse_proxy_url(url: &Url) -> Result<ProxyConfig> {
 /// Eulogizethesun/tauri#247). Split from the method so the lock discipline is
 /// exercisable by the registry UTs: tao's OHOS event loop requires the N-API
 /// app env and cannot be built in a test binary, so `Context` itself is out of
-/// reach there.
-#[cfg(target_env = "ohos")]
+/// reach there. Compiled on every target so the host UTs can drive the
+/// confirmation executor / exit gate directly.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_registry_remove(registry: &Mutex<HashMap<WindowId, bool>>, window_id: &WindowId) {
   registry
     .lock()
@@ -6319,11 +6717,11 @@ fn ohos_registry_is_main(registry: &Mutex<HashMap<WindowId, bool>>, window_id: &
     .unwrap_or(false)
 }
 
-/// The main-window close gate's decision after the `ExitRequested` dispatch
+/// The last-window close gate's decision after the `ExitRequested` dispatch
 /// (design D1, pure). The OHOS capability window is the app root: "prevent
-/// exit but the main window is closed" is structurally unreachable, so an
+/// exit but the window is closed" is structurally unreachable, so an
 /// ExitRequested veto cancels the whole close.
-#[cfg(target_env = "ohos")]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OhosExitGateAction {
   /// A teardown is already in flight (`exit_state` set by RequestExit / the
@@ -6338,7 +6736,7 @@ enum OhosExitGateAction {
 }
 
 /// Decision table (design D1): `(exit_state_set, should_prevent)`.
-#[cfg(target_env = "ohos")]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_exit_gate_decision(exit_state_set: bool, should_prevent: bool) -> OhosExitGateAction {
   if exit_state_set {
     OhosExitGateAction::ProceedTeardown
@@ -6349,12 +6747,12 @@ fn ohos_exit_gate_decision(exit_state_set: bool, should_prevent: bool) -> OhosEx
   }
 }
 
-/// The sub-window destruction-confirmation executor's all-closed exit decision
-/// (design D6, pure). Deliberately consumed ONLY by the confirmation executor:
-/// the main-window arm unconditionally sets `ControlFlow::Exit` after its gate
-/// (capability window = app root; remaining sub-windows die with terminateSelf),
-/// so it never consults this predicate.
-#[cfg(target_env = "ohos")]
+/// The destruction-confirmation executor's all-closed exit decision (design
+/// D6, pure). Consumed only by `on_window_close_ohos` as the fallback when the
+/// last window was destroyed without passing the generalized exit gate; the
+/// gate itself sets `exit_state` + `ControlFlow::Exit` directly and never
+/// consults this predicate.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OhosAllClosedAction {
   /// Store empty and no exit requested yet: dispatch ExitRequested and, if
@@ -6365,7 +6763,7 @@ enum OhosAllClosedAction {
 }
 
 /// Decision table (design D6): `(store_empty, exit_state_set)`.
-#[cfg(target_env = "ohos")]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_all_closed_exit_predicate(store_empty: bool, exit_state_set: bool) -> OhosAllClosedAction {
   if store_empty && !exit_state_set {
     OhosAllClosedAction::SetExit
@@ -8420,11 +8818,480 @@ mod ohos_main_window_registry_tests {
   }
 }
 
-/// Design D1/D6 pure decision helpers: the main-window exit gate and the
-/// sub-window all-closed predicate, extracted so the decision tables are
-/// exercisable by host/device UTs (the full executor needs the N-API app env
-/// and cannot be built in a test binary -- see `ohos_main_window_registry_tests`).
-#[cfg(all(test, target_env = "ohos"))]
+/// Design D8 close/exit split: the `ohos_close_action` decision table, the
+/// `other_live_windows` predicate, the close-ability attempt lifecycle, and
+/// host-level execution of the generalized exit gate and the destruction
+/// confirmation executor. The pure helpers and the two executors are compiled
+/// on every target so these UTs can drive the real functions with constructed
+/// stores/registries/callbacks (tao's OHOS event loop itself still cannot be
+/// built in a test binary).
+#[cfg(test)]
+mod ohos_close_action_tests {
+  use super::*;
+
+  fn window_wrapper(label: &str) -> WindowWrapper {
+    WindowWrapper {
+      label: label.to_string(),
+      inner: None,
+      has_children: AtomicBool::new(false),
+      webviews: Vec::new(),
+      window_event_listeners: Default::default(),
+      #[cfg(windows)]
+      background_color: None,
+      #[cfg(windows)]
+      is_window_transparent: false,
+      #[cfg(windows)]
+      surface: None,
+      focused_webview: Arc::new(Mutex::new(None)),
+    }
+  }
+
+  fn store_with(windows: &[(u32, &str)]) -> Arc<WindowsStore> {
+    let mut map = BTreeMap::new();
+    for (id, label) in windows {
+      map.insert(WindowId::from(*id), window_wrapper(label));
+    }
+    Arc::new(WindowsStore(RefCell::new(map)))
+  }
+
+  fn registry_with(entries: &[(u32, bool)]) -> Arc<Mutex<HashMap<WindowId, bool>>> {
+    Arc::new(Mutex::new(
+      entries
+        .iter()
+        .map(|(id, is_root)| (WindowId::from(*id), *is_root))
+        .collect(),
+    ))
+  }
+
+  /// Records the events the close path dispatches; optionally answers every
+  /// ExitRequested with Prevent (the app's prevent_exit()).
+  fn recorded_callback(
+    events: Rc<RefCell<Vec<String>>>,
+    prevent_exit: bool,
+  ) -> impl FnMut(RunEvent<()>) + 'static {
+    move |event| match event {
+      RunEvent::ExitRequested { tx, .. } => {
+        events.borrow_mut().push("ExitRequested".to_string());
+        if prevent_exit {
+          let _ = tx.send(ExitRequestedEventAction::Prevent);
+        }
+      }
+      RunEvent::WindowEvent { label, event } => {
+        if matches!(event, WindowEvent::Destroyed) {
+          events.borrow_mut().push(format!("Destroyed:{label}"));
+        }
+      }
+      _ => {}
+    }
+  }
+
+  // Decision table (design D8): exit in flight always merges into the gate;
+  // the last window (any kind) goes to the gate; the main UIAbility root with
+  // survivors closes only the main Ability (no exit); every other window with
+  // survivors gets the destroy-window initiator.
+  #[test]
+  fn close_action_decision_table() {
+    // exit already in flight -> gate (no duplicate ExitRequested).
+    assert_eq!(
+      ohos_close_action(true, Some(0), true, true),
+      OhosCloseAction::ExitGate
+    );
+    assert_eq!(
+      ohos_close_action(false, Some(3), true, true),
+      OhosCloseAction::ExitGate
+    );
+    assert_eq!(
+      ohos_close_action(true, Some(0), false, true),
+      OhosCloseAction::ExitGate
+    );
+    // last window (main root / independent root / float child) -> gate.
+    assert_eq!(
+      ohos_close_action(true, Some(0), false, false),
+      OhosCloseAction::ExitGate
+    );
+    assert_eq!(
+      ohos_close_action(true, Some(1), false, false),
+      OhosCloseAction::ExitGate
+    );
+    assert_eq!(
+      ohos_close_action(false, Some(2), false, false),
+      OhosCloseAction::ExitGate
+    );
+    // main UIAbility root with survivors -> close only the main Ability.
+    assert_eq!(
+      ohos_close_action(true, Some(0), true, false),
+      OhosCloseAction::CloseAbilityOnly
+    );
+    // independent UIAbility root / float child with survivors -> destroy.
+    assert_eq!(
+      ohos_close_action(true, Some(1), true, false),
+      OhosCloseAction::DestroyWindow
+    );
+    assert_eq!(
+      ohos_close_action(false, Some(2), true, false),
+      OhosCloseAction::DestroyWindow
+    );
+    // a registry main entry whose OS id is not 0 (or not settled) is never
+    // the main Ability.
+    assert_eq!(
+      ohos_close_action(true, Some(5), true, false),
+      OhosCloseAction::DestroyWindow
+    );
+    assert_eq!(
+      ohos_close_action(true, None, true, false),
+      OhosCloseAction::DestroyWindow
+    );
+  }
+
+  // other_live_windows counts only other live UIAbility ROOT windows: Float
+  // children and unknown ids are not counted, so main + float child is the
+  // last-window case while main + worker keeps the session alive.
+  #[test]
+  fn other_live_windows_counts_only_uiability_roots() {
+    let live: HashSet<WindowId> = [0u32, 1, 2].iter().map(|id| WindowId::from(*id)).collect();
+    let registry: HashMap<WindowId, bool> = [
+      (WindowId::from(0), true),  // main root
+      (WindowId::from(1), false), // float child
+      (WindowId::from(2), true),  // independent UIAbility root
+    ]
+    .into_iter()
+    .collect();
+
+    assert!(ohos_other_live_uiability_windows(
+      &live,
+      &registry,
+      &WindowId::from(0)
+    ));
+    assert!(ohos_other_live_uiability_windows(
+      &live,
+      &registry,
+      &WindowId::from(2)
+    ));
+    assert!(ohos_other_live_uiability_windows(
+      &live,
+      &registry,
+      &WindowId::from(1)
+    ));
+
+    let main_and_float: HashSet<WindowId> =
+      [0u32, 1].iter().map(|id| WindowId::from(*id)).collect();
+    assert!(!ohos_other_live_uiability_windows(
+      &main_and_float,
+      &registry,
+      &WindowId::from(0)
+    ));
+
+    let with_unknown: HashSet<WindowId> = [0u32, 9].iter().map(|id| WindowId::from(*id)).collect();
+    assert!(!ohos_other_live_uiability_windows(
+      &with_unknown,
+      &registry,
+      &WindowId::from(0)
+    ));
+  }
+
+  fn attempt(attempt_id: u64, deadline: Instant) -> OhosCloseAbilityAttempt {
+    OhosCloseAbilityAttempt {
+      attempt_id,
+      deadline,
+    }
+  }
+
+  // A live close-ability attempt is peekable (the loopback still sees it) and
+  // is taken exactly once at confirmation time.
+  #[test]
+  fn close_ability_attempt_live_lifecycle() {
+    let map = Mutex::new(HashMap::new());
+    let t0 = Instant::now();
+    let id = WindowId::from(0);
+    let inserted = attempt(7, t0 + OHOS_CLOSE_ABILITY_ATTEMPT_TTL);
+    ohos_close_ability_attempt_insert(&map, &id, inserted);
+
+    assert!(ohos_close_ability_attempt_is_live(&map, &id, t0));
+    // peek does not consume: still live right before the deadline.
+    assert!(ohos_close_ability_attempt_is_live(
+      &map,
+      &id,
+      inserted.deadline - Duration::from_millis(1)
+    ));
+    assert_eq!(
+      ohos_close_ability_attempt_take(&map, &id, t0 + Duration::from_secs(1)),
+      Some(inserted)
+    );
+    assert_eq!(
+      ohos_close_ability_attempt_take(&map, &id, t0 + Duration::from_secs(1)),
+      None
+    );
+    assert!(!ohos_close_ability_attempt_is_live(&map, &id, t0));
+  }
+
+  // An expired attempt is neither live nor takeable, and taking it removes the
+  // entry -- a stale pending can never turn a later user close into a loopback.
+  #[test]
+  fn expired_close_ability_attempt_is_never_live_or_taken() {
+    let map = Mutex::new(HashMap::new());
+    let t0 = Instant::now();
+    let id = WindowId::from(0);
+    ohos_close_ability_attempt_insert(&map, &id, attempt(3, t0));
+
+    assert!(!ohos_close_ability_attempt_is_live(&map, &id, t0));
+    assert_eq!(ohos_close_ability_attempt_take(&map, &id, t0), None);
+    assert!(map.lock().unwrap().is_empty());
+  }
+
+  #[test]
+  fn clear_expired_removes_only_expired_attempts() {
+    let map = Mutex::new(HashMap::new());
+    let t0 = Instant::now();
+    let live_id = WindowId::from(1);
+    let expired_id = WindowId::from(2);
+    ohos_close_ability_attempt_insert(
+      &map,
+      &live_id,
+      attempt(1, t0 + OHOS_CLOSE_ABILITY_ATTEMPT_TTL),
+    );
+    ohos_close_ability_attempt_insert(&map, &expired_id, attempt(2, t0));
+
+    let cleared = ohos_close_ability_attempt_clear_expired(&map, t0);
+
+    assert_eq!(cleared, vec![expired_id]);
+    assert!(ohos_close_ability_attempt_is_live(&map, &live_id, t0));
+    assert!(!ohos_close_ability_attempt_is_live(&map, &expired_id, t0));
+    assert!(ohos_close_ability_attempt_clear_expired(&map, t0).is_empty());
+  }
+
+  // Last window + ExitRequested veto: the close is cancelled, nothing is
+  // removed, no Destroyed, no exit.
+  #[test]
+  fn last_window_gate_prevented_cancels_without_teardown() {
+    let windows = store_with(&[(0, "main")]);
+    let registry = registry_with(&[(0, true)]);
+    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let pending_close = Arc::new(Mutex::new(HashSet::new()));
+    let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut callback = recorded_callback(events.clone(), true);
+    let mut control_flow = ControlFlow::Wait;
+
+    ohos_main_window_close_gate(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(0),
+      "main".to_string(),
+    );
+
+    assert_eq!(*events.borrow(), vec!["ExitRequested".to_string()]);
+    assert!(windows.0.borrow().contains_key(&WindowId::from(0)));
+    assert!(registry.lock().unwrap().contains_key(&WindowId::from(0)));
+    assert!(!exit_state.0.load(Ordering::SeqCst));
+    assert!(!matches!(control_flow, ControlFlow::Exit));
+  }
+
+  // Last window is an independent UIAbility root: the generalized gate tears
+  // it down, dispatches Destroyed once, and exits. A repeated gate run (second
+  // close while the exit is in flight) dispatches neither a second
+  // ExitRequested nor a second Destroyed.
+  #[test]
+  fn last_window_gate_unprevented_exits_once_for_independent_root() {
+    let windows = store_with(&[(3, "worker")]);
+    let registry = registry_with(&[(3, true)]);
+    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let pending_close = Arc::new(Mutex::new(HashSet::new()));
+    let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut callback = recorded_callback(events.clone(), false);
+    let mut control_flow = ControlFlow::Wait;
+
+    ohos_main_window_close_gate(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(3),
+      "worker".to_string(),
+    );
+    assert!(exit_state.0.load(Ordering::SeqCst));
+    assert!(matches!(control_flow, ControlFlow::Exit));
+
+    ohos_main_window_close_gate(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(3),
+      "worker".to_string(),
+    );
+
+    assert_eq!(
+      *events.borrow(),
+      vec!["ExitRequested".to_string(), "Destroyed:worker".to_string()]
+    );
+    assert!(windows.0.borrow().is_empty());
+    assert!(registry.lock().unwrap().is_empty());
+  }
+
+  // System destroys the main window (WindowDestroy(0) loopback) while a
+  // survivor is alive: the store/registry entries are dropped, Destroyed is
+  // dispatched exactly once, both pending sets are cleared, and the session
+  // keeps running (no ExitRequested, no exit_state, no ControlFlow::Exit).
+  #[test]
+  fn system_destroy_of_main_with_survivor_keeps_session_and_dispatches_destroyed_once() {
+    let windows = store_with(&[(0, "main"), (1, "worker")]);
+    let registry = registry_with(&[(0, true), (1, true)]);
+    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let pending_close = Arc::new(Mutex::new(HashSet::new()));
+    let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
+    ohos_pending_close_insert(&pending_close, &WindowId::from(0));
+    ohos_close_ability_attempt_insert(
+      &close_ability_pending,
+      &WindowId::from(0),
+      attempt(11, Instant::now() + OHOS_CLOSE_ABILITY_ATTEMPT_TTL),
+    );
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut callback = recorded_callback(events.clone(), false);
+    let mut control_flow = ControlFlow::Wait;
+
+    on_window_close_ohos(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(0),
+    );
+
+    assert!(!windows.0.borrow().contains_key(&WindowId::from(0)));
+    assert!(windows.0.borrow().contains_key(&WindowId::from(1)));
+    assert!(!registry.lock().unwrap().contains_key(&WindowId::from(0)));
+    assert!(registry.lock().unwrap().contains_key(&WindowId::from(1)));
+    assert!(pending_close.lock().unwrap().is_empty());
+    assert!(close_ability_pending.lock().unwrap().is_empty());
+    assert_eq!(*events.borrow(), vec!["Destroyed:main".to_string()]);
+    assert!(!exit_state.0.load(Ordering::SeqCst));
+    assert!(!matches!(control_flow, ControlFlow::Exit));
+
+    // Duplicate confirmation (tao Destroyed after the CloseRequested
+    // loopback) dispatches nothing.
+    on_window_close_ohos(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(0),
+    );
+    assert_eq!(*events.borrow(), vec!["Destroyed:main".to_string()]);
+  }
+
+  // Fallback: the system destroys the LAST window without passing the gate
+  // (and no exit is in flight) -> Destroyed once, then one ExitRequested and
+  // the exit. A duplicate confirmation dispatches nothing.
+  #[test]
+  fn system_destroy_of_last_window_falls_back_to_exit_once() {
+    let windows = store_with(&[(0, "main")]);
+    let registry = registry_with(&[(0, true)]);
+    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let pending_close = Arc::new(Mutex::new(HashSet::new()));
+    let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut callback = recorded_callback(events.clone(), false);
+    let mut control_flow = ControlFlow::Wait;
+
+    on_window_close_ohos(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(0),
+    );
+    assert!(exit_state.0.load(Ordering::SeqCst));
+    assert!(matches!(control_flow, ControlFlow::Exit));
+
+    on_window_close_ohos(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(0),
+    );
+
+    assert_eq!(
+      *events.borrow(),
+      vec!["Destroyed:main".to_string(), "ExitRequested".to_string()]
+    );
+  }
+
+  // Fallback dedup: the last window removed after the gate already decided
+  // the exit (exit_state set) dispatches Destroyed only, never a second
+  // ExitRequested.
+  #[test]
+  fn system_destroy_after_gate_does_not_repeat_exit_requested() {
+    let windows = store_with(&[(0, "main")]);
+    let registry = registry_with(&[(0, true)]);
+    let exit_state = Arc::new(ExitState(AtomicBool::new(true)));
+    let pending_close = Arc::new(Mutex::new(HashSet::new()));
+    let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut callback = recorded_callback(events.clone(), false);
+    let mut control_flow = ControlFlow::Wait;
+
+    on_window_close_ohos(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(0),
+    );
+
+    assert_eq!(*events.borrow(), vec!["Destroyed:main".to_string()]);
+    assert!(!matches!(control_flow, ControlFlow::Exit));
+  }
+}
+
+/// Design D1/D6 pure decision helpers: the last-window exit gate and the
+/// all-closed predicate, extracted so the decision tables are exercisable by
+/// host/device UTs (the full executor needs the N-API app env and cannot be
+/// built in a test binary -- see `ohos_main_window_registry_tests`).
+#[cfg(test)]
 mod ohos_exit_gate_tests {
   use super::*;
 

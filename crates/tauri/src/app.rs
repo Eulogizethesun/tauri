@@ -104,19 +104,27 @@ impl ExitRequestApi {
   ///     supported, the system skips the callback entirely, so the exit proceeds
   ///     and `prevent_exit` is never invoked for it. Calling `prevent_exit` here
   ///     cancels the termination;
-  ///   - the main-window (UIAbility root) close gate: a close request that
-  ///     reaches the runtime through the window close interceptor while no exit
-  ///     is in flight. On API 15+ title-bar close-button clicks route through
-  ///     per-window `windowWillClose` instead of the probe, so the gate's
-  ///     `ExitRequested` is the veto point. Calling `prevent_exit` here cancels
-  ///     the close and keeps the window and the runtime's window accounting
-  ///     alive. After the probe accepted the exit (API 12-14 and API 15+
-  ///     system termination), the ability hands the request to the same close
-  ///     interceptors, but the exit is already in flight, so the gate completes
-  ///     the teardown without dispatching `ExitRequested` again;
-  ///   - the all-windows-closed path after a sub-window's destruction has been
-  ///     confirmed. By then that window is already gone, so `prevent_exit` only
-  ///     skips the process exit request, not the completed teardown.
+  ///   - the last-window close gate: a close request that reaches the runtime
+  ///     through the window close interceptor while no exit is in flight and
+  ///     the target window is the last live window (of any kind: the main
+  ///     UIAbility window, an independent UIAbility window or a sub-window).
+  ///     On API 15+ title-bar close-button clicks route through per-window
+  ///     `windowWillClose` instead of the probe, so the gate's `ExitRequested`
+  ///     is the veto point. Calling `prevent_exit` here cancels the close and
+  ///     keeps the window and the runtime's window accounting alive. Closing
+  ///     the main UIAbility window while another UIAbility window is still
+  ///     alive is NOT an exit: the runtime closes only the main UIAbility and
+  ///     dispatches no `ExitRequested`, so the surviving windows keep the
+  ///     session running. After the probe accepted the exit (API 12-14 and
+  ///     API 15+ system termination), the ability hands the request to the same
+  ///     close interceptors, but the exit is already in flight, so the gate
+  ///     completes the teardown without dispatching `ExitRequested` again;
+  ///   - the all-windows-closed fallback after the last window's destruction
+  ///     has been confirmed by the system without passing the gate. By then
+  ///     that window is already gone, so `prevent_exit` only skips the process
+  ///     exit request, not the completed teardown. This path is deduplicated:
+  ///     when the last-window gate already dispatched `ExitRequested`, the
+  ///     fallback does not dispatch it a second time.
   ///   The `LoopDestroyed` fallback (when no `ExitRequested` was sent yet) runs
   ///   after the system has begun teardown; calling `prevent_exit` there cannot
   ///   stop it.
@@ -237,13 +245,15 @@ pub enum RunEvent {
   ///
   /// - **OpenHarmony:** `code: None` events come from the Ability
   ///   pre-termination probe (requires `ohos.permission.PREPARE_APP_TERMINATE`),
-  ///   the main-window close gate, and the all-windows-closed path after a
-  ///   sub-window's destruction. The probe and the main-window close gate are
-  ///   preventable (they cancel the close); the all-windows-closed path runs
-  ///   after that window's teardown, so `prevent_exit` there only skips the
-  ///   process exit; the `LoopDestroyed` fallback runs after the system has
-  ///   begun teardown and cannot be stopped -- see
-  ///   [`ExitRequestApi::prevent_exit`] for details.
+  ///   the last-window close gate (any window kind, when it is the last live
+  ///   window), and the all-windows-closed fallback after the last window's
+  ///   destruction. The probe and the last-window close gate are preventable
+  ///   (they cancel the close); closing the main UIAbility window while another
+  ///   UIAbility window is alive dispatches no `ExitRequested` at all; the
+  ///   all-windows-closed fallback runs after that window's teardown, so
+  ///   `prevent_exit` there only skips the process exit; the `LoopDestroyed`
+  ///   fallback runs after the system has begun teardown and cannot be stopped
+  ///   -- see [`ExitRequestApi::prevent_exit`] for details.
   #[non_exhaustive]
   ExitRequested {
     /// Exit code.

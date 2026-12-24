@@ -112,33 +112,34 @@ ArkTS 改动后一律清 `oh_modules` + CompileArkTS 缓存重建（R6）。
 
 ## 2. Phase 2 — tauri-runtime-wry 关窗/退出拆分 + tao 按需
 
-- [ ] 2.1 `tauri-runtime-wry`：`OhosCloseAction`/`ohos_close_action` 纯函数（含单测）
-- [ ] 2.2 `ohos_dispatch_close_ohos`：`CloseAbilityOnly` 分支（pending close + 调用 close-ability
+- [x] 2.1 `tauri-runtime-wry`：`OhosCloseAction`/`ohos_close_action` 纯函数（含单测）
+- [x] 2.2 `ohos_dispatch_close_ohos`：`CloseAbilityOnly` 分支（pending close + 调用 close-ability
       桥接，不 ExitRequested/exit_state/ControlFlow::Exit）；`ExitGate` 泛化到任意最后窗口；
       `DestroyWindow` 保持
-- [ ] 2.3 `ohos_main_window_close_gate` 泛化（最后窗口=任意类型），保持 prevent_exit 语义与
+- [x] 2.3 `ohos_main_window_close_gate` 泛化（最后窗口=任意类型），保持 prevent_exit 语义与
       `Destroyed` 顺序
-- [ ] 2.4 `ohos_initiate_close_ability_ohos`：调用 `AppControlExt::close_ability`（经
+- [x] 2.4 `ohos_initiate_close_ability_ohos`：调用 `AppControlExt::close_ability`（经
       `OpenHarmonyApp`）；同步失败清 pending + warn；异步失败 pending 带 `attempt_id` + 截止时间
       （如 5s）到期清除，或 ArkTS 回发 `close-ability-failed` 事件清除（仿照
       `ohos_clear_failed_destroy_guards`）
-- [ ] 2.5 系统销毁落点改为真实路径：系统 `WindowDestroy(0)` 经 tao `MainEvent::WindowDestroy` →
+- [x] 2.5 系统销毁落点改为真实路径：系统 `WindowDestroy(0)` 经 tao `MainEvent::WindowDestroy` →
       `handle_window_destroy` → `CloseRequested`+`Destroyed` → runtime-wry `on_close_requested_ohos`
       （pending 分支）+ `on_window_close_ohos`（移除 store/registry、派发一次 Destroyed、`all_closed`
       判定、其他存活 → Noop）；`ohos_destroy_message_ohos` 仅处理 `Message::Window(id, Destroy)`，
       不重复 gate；`other_live_windows` 只计 UIAbility 根窗口（不计 Float/SubWindow）
-- [ ] 2.6 `on_window_close_ohos`/`ohos_all_closed_exit_predicate` 复核：主窗口 pending 回环支持、
+- [x] 2.6 `on_window_close_ohos`/`ohos_all_closed_exit_predicate` 复核：主窗口 pending 回环支持、
       不重复 ExitRequested、`windows` 空兜底
-- [ ] 2.7 runtime-wry 单测：决策表、主窗口关+存活不退出、最后窗口（主/独立）退出/prevent、
-      系统销毁主窗口+存活、Destroyed 一次
-- [ ] 2.8 `tauri/src/window/mod.rs`、`tauri/src/app.rs`：OHOS close/destroy/exit/ExitRequested/
+- [x] 2.7 runtime-wry 单测：决策表、主窗口关+存活不退出、最后窗口（主/独立）退出/prevent、
+      系统销毁主窗口+存活、Destroyed 一次（宿主 22 测试通过）
+- [x] 2.8 `tauri/src/window/mod.rs`、`tauri/src/app.rs`：OHOS close/destroy/exit/ExitRequested/
       prevent_exit 文档与注释更新
-- [ ] 2.9 tao 核对（`.option-b-tao`）：`MainEvent::Input` window 0 假设、`handle_window_destroy`、
+- [x] 2.9 tao 核对（`.option-b-tao`）：`MainEvent::Input` window 0 假设、`handle_window_destroy`、
       `app.terminate` 目标；若最后一个 Ability 在 tao 下一次 `MainEvent` 前已被系统销毁，
       `with_main_thread_bridge` 报 "Synchronous bridge is not ready"（`session.rs:344-359`）且 tao 在
       `p.exit` 置位期间每轮重试 → 增加有界重试/终态检查（会话已释放或窗口全无即停止）；仅在确认
-      需要时改，附单测/设备验证
-- [ ] 2.10 设备验证：B-1/B-4/B-5/B-6 完整走通（含 prevent_exit）
+      需要时改，附单测/设备验证（已确认需要：`TerminateAttempt::{Done,SessionGone,Retry}` +
+      `ut_terminate_attempt_stops_when_session_is_released`）
+- [x] 2.10 设备验证：B-1/B-4/B-5/B-6 完整走通（含 prevent_exit；12-24 真机全过）
 
 ## 3. Phase 3 — 插件分诊实现 + 重启恢复 + 深链
 
