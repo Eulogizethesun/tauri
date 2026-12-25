@@ -113,6 +113,15 @@
     - M14-08：新 HAP 上重启前 3/4 次 PASS（第 4 次失败 = SCB 饱和）；19:32–19:33 重启后连跑 3 轮
       全 PASS（23.6 / 23.9 / 23.5s，gone=True，ExitRequested + Kill Reason 全在）。
   - debug 换装段（M15-02）：19:05 debug HAP 三链全过（绿 PASS / 红臂 FAIL(expected) exit=1 / 绿2 PASS）。
+- 二轮全量复验（12-24 晚，设备重启后，2in1 `3QC0124C03000791`，同一 HAP）：
+  - RunAll（4.1，`runall-demo-1224-phase4e.log`）：`Total: 388 | Pass: 376 | Fail: 0 | Skip: 12`，
+    elapsed 182s，`DRIVE-EXIT=0`，与基线一致；跑完 4 个 UIAbility 实例（主 + 3 独立）已 `aa force-stop` 清掉。
+  - 手动套件（4.2，`hypium-runall-1224-r2.log`，114.7 min，`results/regression-1224.jsonl` 第 244 行起）：
+    全量 230 例 `PASS 229 / FAIL 0 / INFRA 1`（环境自愈全部生效，通知权限/定位授权/定位总开关/hilog 级别
+    均未再造成环境红）。唯一非绿 M36-26（基建错 exit=2）：装饰子窗落 (0,0,1140,760)，全量轮主窗 rect
+    (76,76,2166,1470) 盖满子窗内「主窗 rect 外」候选采样区（pts=0），与首轮同一签名；单例复跑
+    **PASS 22.4s**（三判据全过）。debug 换装段 M15-02 三链全过（绿 PASS / 红臂 FAIL(expected) exit=1 /
+    绿2 PASS），跑完已还原 release 包。
 - 证据：hilog 关键日志（session id、primary 提升、onDestroy、on_primary_stage_promoted、
   close-ability、terminateAll、ExitRequested）、设备截图（主线程读取）、必要时 `aa dump`。
 - 文档：`doc/OHOS窗口遗留问题.md` 问题八/问题九更新；design.md §11 回填 Phase 0 数据。

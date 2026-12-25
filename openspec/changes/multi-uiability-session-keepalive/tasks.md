@@ -173,13 +173,16 @@ ArkTS 改动后一律清 `oh_modules` + CompileArkTS 缓存重建（R6）。
 
 - [x] 4.1 388 例 RunAll 全量回归（head 对比）——12-24 真机 `Total: 388 | Pass: 376 | Fail: 0 | Skip: 12`
       与基线 `e877382d8` 一致；3 个 UIAbility 派生用例保留实例不关闭，`zombieCloseTests` 前置 +
-      残留实例 skip 守卫 + 确认弹窗抑制（详见 test-plan.md §4）
+      残留实例 skip 守卫 + 确认弹窗抑制（详见 test-plan.md §4）；12-24 晚二轮全量复验仍
+      `376/0/12`（`runall-demo-1224-phase4e.log`）
 - [x] 4.2 手动套件（hypium）回归 ——12-24 全量 230 例 `PASS 199 / FAIL 22 / INFRA 9`；31 条非绿
       复验全部 PASS（环境自愈：通知权限/定位授权/定位总开关/hilog 级别；M27-03 ③ 按 30 分钟兜底
       口径改判据；M04 夹具+侧栏判位修；M01-07 随 Quit 修复 PASS；M14-08 暴露的 Quit 白屏真缺陷已修
       = 进程级退出闩锁 `BridgeHostRegistry.markProcessExiting()`，18:35 HAP 3/4 PASS；重启前被平台侧
       SCB `AppClientNotifier` 表满 50 条僵尸 pid 阻塞的 3 条在设备重启后复验全 PASS：M01-03 48.0s、
-      M01-09 21.5s、M14-08 连跑 3 轮 23.6/23.9/23.5s）；debug 换装段 M15-02 三链全过
+      M01-09 21.5s、M14-08 连跑 3 轮 23.6/23.9/23.5s）；debug 换装段 M15-02 三链全过；
+      12-24 晚二轮全量复验（重启后）230 例 `229 过/0 失败/1 基建错`（M36-26 采样点基建错，单例
+      复跑 PASS 22.4s），M15-02 三链全过（`hypium-runall-1224-r2.log`）
 - [x] 4.3 Float 子窗口 + 多 UIAbility 既有设备用例回归 ——12-24 真机 M37-01..06 全部 PASS
 - [x] 4.4 B-11 系统终止、B-12 长时间存活（≥20min）复验 ——12-24 真机通过（见 design.md §11.11）
 - [x] 4.5 mobile 形态回归（确认无独立 UIAbility 窗口路径不受影响）——mobile 构建 + 设备回归通过

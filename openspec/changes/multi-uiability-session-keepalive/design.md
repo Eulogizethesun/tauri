@@ -1018,3 +1018,7 @@ ohos_close_action(
   M14-08 第 4 次——在设备重启后复验全 PASS：M01-03 48.0s、M01-09 21.5s、M14-08 连跑 3 轮
   23.6/23.9/23.5s）。debug 换装段 M15-02 三链全过。详见 test-plan.md §4 与
   `doc/OHOS窗口遗留问题.md` 问题九「验证」。
+- 二轮全量复验（12-24 晚，设备重启后）：RunAll 388 仍 `376 过/0 失败/12 跳过`（`runall-demo-1224-phase4e.log`）；
+  hypium 230 例全量 `PASS 229 / FAIL 0 / INFRA 1`（114.7 min，`hypium-runall-1224-r2.log`），唯一非绿
+  M36-26 为装饰子窗落 (0,0,1140,760) 被全量轮主窗 rect 盖满采样区的基建错，单例复跑 PASS 22.4s；
+  M15-02 三链全过。
