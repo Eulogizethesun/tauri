@@ -5465,6 +5465,17 @@ fn handle_event_loop<T: UserEvent>(
         });
         let live_window_ids: HashSet<WindowId> = windows_ref.keys().copied().collect();
         drop(windows_ref);
+        // Same surviving-window criterion as the close routing path: a window
+        // whose close/destroy is already in flight (`ohos_pending_close`) is
+        // not a surviving UIAbility root, so it must not turn this probe into
+        // a handoff while `requestWindowClose(0)` would route through the
+        // exit gate (or vice versa).
+        let live_window_ids = {
+          let pending = ohos_pending_close
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+          ohos_live_window_ids_excluding_pending(&live_window_ids, &pending)
+        };
         let registry = ohos_main_window_registry
           .lock()
           .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -6082,13 +6093,15 @@ fn ohos_close_action(
   }
 }
 
-/// OHOS: candidate live window ids for the close decision, excluding windows
-/// whose close/destroy is already in flight (`ohos_pending_close`). A window
-/// being torn down must not count as a surviving UIAbility root: closing the
-/// main window while an independent window's Destroyed is still pending must
-/// route through the exit gate, not `CloseAbilityOnly` (which would terminate
-/// the main Ability and, if the app vetoes the fallback all-closed
-/// ExitRequested, leave zero windows with the main Ability already gone).
+/// OHOS: candidate live window ids for the close decision and the
+/// `PrepareToTerminate` main-handoff probe, excluding windows whose
+/// close/destroy is already in flight (`ohos_pending_close`). A window being
+/// torn down must not count as a surviving UIAbility root: closing the main
+/// window while an independent window's Destroyed is still pending must route
+/// through the exit gate, not `CloseAbilityOnly` (which would terminate the
+/// main Ability and, if the app vetoes the fallback all-closed ExitRequested,
+/// leave zero windows with the main Ability already gone). The prepare probe
+/// uses the same set so both paths agree on which windows are survivors.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_live_window_ids_excluding_pending(
   live_window_ids: &HashSet<WindowId>,
@@ -6127,7 +6140,10 @@ fn ohos_other_live_uiability_windows(
 /// ExitRequested nor latch `exit_state`, so the `requestWindowClose(0)` that
 /// `NativeAbility.onPrepareToTerminate` issues next routes through
 /// `on_close_requested_ohos` -> `CloseAbilityOnly` (session survives) instead
-/// of the ExitGate (which would sweep the survivors).
+/// of the ExitGate (which would sweep the survivors). `live_window_ids` is
+/// expected to already exclude windows in `ohos_pending_close`
+/// (`ohos_live_window_ids_excluding_pending`), matching the close routing
+/// path's survivor criterion.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_prepare_to_terminate_main_handoff(
   exit_in_flight: bool,
@@ -9180,6 +9196,17 @@ mod ohos_close_action_tests {
       main,
       &main_float,
       &registry_float
+    ));
+    // A survivor whose close/destroy is already in flight is not a surviving
+    // UIAbility root: the prepare probe uses the same pending-excluded set as
+    // the close routing path, so it must not treat this as a handoff.
+    let pending: HashSet<WindowId> = [WindowId::from(1)].into_iter().collect();
+    let candidates = ohos_live_window_ids_excluding_pending(&live, &pending);
+    assert!(!ohos_prepare_to_terminate_main_handoff(
+      false,
+      main,
+      &candidates,
+      &registry
     ));
   }
 

@@ -925,7 +925,7 @@ artcraft 应用(单主窗)前端 `getCurrent().close()`,两轮独立复现、复
 - 重启恢复(D10):`NativeAbility.onCreate` 检测到同模块已有活跃会话且仍有存活独立窗口 → 不再新建/覆盖会话,`recoverExistingSession` 恢复存活主窗口并 `terminateSelf` 退出本次重复启动。
 - 插件动态 primary(D11):menu/statusbar/tray/muda/webview/files/notification 等按需改用 primary 上下文与动态 `windowStage`/`window`,statusbar 重绑时校验所有权。
 
-**openharmony-ability(Rust 桥接)**:`crates/ability` + `crates/derive` 支持主 stage 提升(`on_primary_stage_promoted`/`PrimaryStagePromoted`):主 stage 销毁不再无条件关闭 runtime、不派发 `AbilityDestroyed`;`with_active_bridge_session`/`with_main_thread_bridge` 在交接期间保持可用;`release_bridge_session` 仅在最终 teardown/退出时执行。
+**openharmony-ability(Rust 桥接)**:`crates/ability` + `crates/derive` 新增主 stage 提升通路:`PluginLifecycleEvent::PrimaryStagePromoted`、N-API 回调 `on_primary_stage_promoted`(同时为新 primary 窗口启动物理鼠标观察 `observe_window_mouse`)、注册表就绪判定把提升视为 `WindowStageCreated` + `UiContextReady` 且不重置会话/插件激活状态;另加 `dispose_window_render`(按窗口释放渲染根)。「主 stage 销毁不再无条件关闭 runtime、不派发 `AbilityDestroyed`;`with_active_bridge_session`/`with_main_thread_bridge` 在交接期间保持可用;`release_bridge_session` 仅在最终 teardown/退出时执行」由 ArkTS `NativeAbility.onDestroy` 门控实现:有存活独立 UIAbility 窗口时走 `handoffSession`,不调 `notifyBridgeLifecycle ability-destroy`/`notifyRuntimesDestroy`/`BridgeHostRegistry.dispose`;只有无存活窗口的最终 teardown 才调这三者(`crates/ability` 本 PR 未改会话生命周期行为,`session.rs` 仅注释更新)。
 
 **tauri-runtime-wry**:关窗决策抽为纯函数 `ohos_close_action` → `OhosCloseAction { ExitGate, CloseAbilityOnly, DestroyWindow }`:主窗口关闭且存在其他存活 UIAbility 窗口 → `CloseAbilityOnly`(经 `close-ability` 只关主 Ability,不退出、不设 `exit_state`);最后一个窗口关闭 → `ExitGate`(接既有退出链);显式退出/退出进行中 → `ExitGate`。系统 `PrepareToTerminate` 对主 Ability 且存在存活独立窗口时(`ohos_prepare_to_terminate_main_handoff`)不探测 `ExitRequested`、不锁 `exit_state`,交给后续 `CloseRequested` 走 `CloseAbilityOnly` 交接。`close-ability` 在途期间重复到达的 `CloseRequested` 被忽略,以系统销毁回环的 `Destroyed` 确认。
 
@@ -935,7 +935,7 @@ artcraft 应用(单主窗)前端 `getCurrent().close()`,两轮独立复现、复
 - mobile 形态没有独立 UIAbility 窗口路径,行为不变;桌面形态默认 `WebviewWindowBuilder` 额外窗仍为 `SubWindow`(随主窗销毁),只有 `OHOSWindowKind::UIAbility` / `create_ui_ability_window` 建的独立窗口参与会话交接。
 - 平台四条限制不变(主窗 id 0 不可由应用销毁、UIAbility 类窗口无窗口级隐藏 API、`hideAbility` 在 PC/2in1 被拒、系统自己关主窗=进程直死);系统快捷键/任务栏关主窗经 `NativeAbility.onPrepareToTerminate` 拦截后走 `close-ability` 交接。
 - demo 退出确认模式(`set_exit_confirmation(true)`,测试辅助开关)在"确认模式开着且主窗已按方案 B 交接关闭"时没有页面接收 `confirm-exit-requested`,随后关最后一个窗口会被静默否决(窗口保留不退出);仅 demo 测试开关,非框架语义。
-- 已知待改进:`webview-sync` 的 `liveControllersById` 仍按跨模块键值;statusbar 重绑时未刷新 `lastAddedOpts`;`SessionTeardown.finalized` 集合与 `nextModuleIndex` 不回收;tao 把 `with_active_bridge_session().is_err()` 的锁中毒等其他错误与 `SessionGone` 合并处理;`restoreWindow` 的 focus 参数当前为 no-op;tauri 的 `Cargo.toml` git 依赖(`ohdev-git`)尚无 `close_ability`,合并前需把方案 B 的桥接改动同步到该分支。
+- 已知待改进:`webview-sync` 的 `liveControllersById` 仍按跨模块键值;statusbar 重绑时未刷新 `lastAddedOpts`;`SessionTeardown.finalized` 集合与 `nextModuleIndex` 不回收;tao 把 `with_active_bridge_session().is_err()` 的锁中毒等其他错误与 `SessionGone` 合并处理;`restoreWindow` 的 focus 参数当前为 no-op;本分支 tauri 的 `Cargo.toml` 用 path 依赖指向本地 `openharmony-ability`(含 `plugin-app-control` 的 `close_ability`),已注册 `AppControlBridgePlugin`;另一条分发分支 `ohdev-git` 的 git 依赖尚无 `close_ability`,仅该分支待同步方案 B 的桥接改动。
 
 **验证(2026-12-24,2in1 `3QC0124C03000791`)**:
 - 单元测试:openharmony-ability ArkTS LocalUnit 62/62 通过;tauri-runtime-wry host 单测通过(含 `ohos_close_action` 决策表与 `ohos_prepare_to_terminate_main_handoff` 用例);`cargo check -p tauri-runtime-wry --target aarch64-unknown-linux-ohos` 零警告。
