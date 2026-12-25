@@ -189,8 +189,8 @@ ArkTS 改动后一律清 `oh_modules` + CompileArkTS 缓存重建（R6）。
 - [x] 4.6 文档：`doc/OHOS窗口遗留问题.md` 问题八/问题九更新（方案 B 实现与已知限制）、
       design.md §11 Phase 0 记录、openspec specs 同步 ——test-plan.md §4 / design.md §11.11 /
       问题九「验证」/ `openspec/specs/ohos-multi-uiability-session-keepalive/` 已回填
-- [ ] 4.7 代码审查 + 独立复核；用户验收 ——代码审查 + 独立复核已完成（11 项修复复核全过，
-      无阻塞项，非阻塞项记入已知限制）；用户验收待确认
+- [x] 4.7 代码审查 + 独立复核；用户验收 ——代码审查 + 独立复核已完成（11 项修复复核全过，
+      无阻塞项，非阻塞项记入已知限制）；用户验收已确认（2026-12-25）
 - [x] 4.8 汇总改动到分支（不 push / 不开 PR，除非用户明确要求）——三个工作树分支已提交：
       `.option-b-ability` `47665e70`（+ 前序 `f6f4423d`/`76a3c801`）、`.option-b-tao` `a12cfc75`
       （+ `db8676ab`）、`.option-b-tauri` `fa8b27594`（+ 前序 `62c022a41`..`fd13595cf`）；
