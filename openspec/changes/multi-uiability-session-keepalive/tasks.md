@@ -136,9 +136,10 @@ ArkTS 改动后一律清 `oh_modules` + CompileArkTS 缓存重建（R6）。
 - [x] 2.9 tao 核对（`.option-b-tao`）：`MainEvent::Input` window 0 假设、`handle_window_destroy`、
       `app.terminate` 目标；若最后一个 Ability 在 tao 下一次 `MainEvent` 前已被系统销毁，
       `with_main_thread_bridge` 报 "Synchronous bridge is not ready"（`session.rs:344-359`）且 tao 在
-      `p.exit` 置位期间每轮重试 → 增加有界重试/终态检查（会话已释放或窗口全无即停止）；仅在确认
-      需要时改，附单测/设备验证（已确认需要：`TerminateAttempt::{Done,SessionGone,Retry}` +
-      `ut_terminate_attempt_stops_when_session_is_released`）
+      `p.exit` 置位期间每轮重试 → 增加会话检查/按会话代际的有界重试（会话已释放时保留 `p.exit`
+      待新会话接入；预算按 `session_generation` 计数，用尽后跳过 `app.terminate` 不锁终态）；仅在确认
+      需要时改，附单测/设备验证（已确认需要：`TerminateAttempt::{Done,SessionGone,Retry,RetriesExhausted}` +
+      `ut_terminate_attempt_reports_session_gone_without_active_session`）
 - [x] 2.10 设备验证：B-1/B-4/B-5/B-6 完整走通（含 prevent_exit；12-24 真机全过）
 
 ## 3. Phase 3 — 插件分诊实现 + 重启恢复 + 深链

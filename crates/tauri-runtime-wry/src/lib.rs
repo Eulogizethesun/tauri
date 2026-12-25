@@ -6054,8 +6054,9 @@ fn ohos_clear_expired_close_ability_attempts(
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OhosCloseAction {
-  /// Last live window (or a teardown already in flight): run the generalized
-  /// exit gate (ExitRequested veto, teardown, `ControlFlow::Exit`).
+  /// Last live window, or the main UIAbility root while a teardown is
+  /// already in flight: run the generalized exit gate (ExitRequested veto,
+  /// teardown, `ControlFlow::Exit`).
   ExitGate,
   /// Main UIAbility root with other live UIAbility windows: terminate only
   /// the main Ability (`close-ability`) and let the bridge session survive.
@@ -6067,14 +6068,17 @@ enum OhosCloseAction {
 /// Decision table (design D8): `(registry_says_main, os_window_id,
 /// other_live_windows, exit_in_flight)`.
 ///
-/// - `exit_in_flight` -> `ExitGate` (merge into the teardown already in
-///   flight; the gate dedups `ExitRequested` through `exit_state`).
 /// - `!other_live_windows` -> `ExitGate` (the last window of any kind exits
 ///   through the generalized gate, keeping `prevent_exit`).
-/// - `other_live_windows && registry_says_main && os_window_id == Some(0)` ->
-///   `CloseAbilityOnly` (main Ability `terminateSelf`, no app exit).
+/// - `other_live_windows && registry_says_main && os_window_id == Some(0)`:
+///   `exit_in_flight` -> `ExitGate` (merge the main close into the teardown
+///   already in flight; the gate dedups `ExitRequested` through
+///   `exit_state`), otherwise `CloseAbilityOnly` (main Ability
+///   `terminateSelf`, no app exit).
 /// - everything else (independent UIAbility root, Float/SubWindow child) ->
-///   `DestroyWindow`.
+///   `DestroyWindow` (base behavior: an exit probe that latched
+///   `exit_state` without closing the app must not turn closing a non-main
+///   window into a whole-process exit).
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 fn ohos_close_action(
   registry_says_main: bool,
@@ -6082,12 +6086,14 @@ fn ohos_close_action(
   other_live_windows: bool,
   exit_in_flight: bool,
 ) -> OhosCloseAction {
-  if exit_in_flight {
-    OhosCloseAction::ExitGate
-  } else if !other_live_windows {
+  if !other_live_windows {
     OhosCloseAction::ExitGate
   } else if registry_says_main && os_window_id == Some(0) {
-    OhosCloseAction::CloseAbilityOnly
+    if exit_in_flight {
+      OhosCloseAction::ExitGate
+    } else {
+      OhosCloseAction::CloseAbilityOnly
+    }
   } else {
     OhosCloseAction::DestroyWindow
   }
@@ -9046,23 +9052,30 @@ mod ohos_close_action_tests {
     }
   }
 
-  // Decision table (design D8): exit in flight always merges into the gate;
-  // the last window (any kind) goes to the gate; the main UIAbility root with
-  // survivors closes only the main Ability (no exit); every other window with
-  // survivors gets the destroy-window initiator.
+  // Decision table (design D8): the last window (any kind) goes to the gate;
+  // with survivors, the main UIAbility root closes only the main Ability (or
+  // merges into an exit already in flight), while every other window gets the
+  // destroy-window initiator even when an exit probe latched `exit_state`.
   #[test]
   fn close_action_decision_table() {
-    // exit already in flight -> gate (no duplicate ExitRequested).
+    // exit already in flight -> main root merges into the gate (no duplicate
+    // ExitRequested); a non-main window with survivors stays destroy-window
+    // (base behavior: an unconfirmed exit probe must not make closing a
+    // subwindow exit the whole process).
     assert_eq!(
       ohos_close_action(true, Some(0), true, true),
       OhosCloseAction::ExitGate
     );
     assert_eq!(
       ohos_close_action(false, Some(3), true, true),
-      OhosCloseAction::ExitGate
+      OhosCloseAction::DestroyWindow
     );
     assert_eq!(
       ohos_close_action(true, Some(0), false, true),
+      OhosCloseAction::ExitGate
+    );
+    assert_eq!(
+      ohos_close_action(false, Some(3), false, true),
       OhosCloseAction::ExitGate
     );
     // last window (main root / independent root / float child) -> gate.

@@ -488,14 +488,19 @@ ohos_close_action(
   exit_in_flight: bool,
 ) -> OhosCloseAction
 ```
-- `exit_in_flight == true` → `ExitGate`（沿用现有 `ProceedTeardown` 语义，不重复 ExitRequested）。
 - `!other_live_windows` → `ExitGate`（最后窗口：泛化 gate 到任意窗口，保持 `prevent_exit`）。
-- `other_live_windows && registry_says_main && os_window_id == Some(0)` → `CloseAbilityOnly`
-  （主 Ability `terminateSelf`，不退出）。
+- `other_live_windows && registry_says_main && os_window_id == Some(0)`：
+  - `exit_in_flight == true` → `ExitGate`（把主窗口关闭并入已在进行中的 teardown，沿用现有
+    `ProceedTeardown` 语义，不重复 ExitRequested）。
+  - 否则 → `CloseAbilityOnly`（主 Ability `terminateSelf`，不退出）。
 - 其余（独立 UIAbility / SubWindow，非最后窗口）→ `DestroyWindow`（现有
-  `ohos_initiate_destroy_ohos`）。
+  `ohos_initiate_destroy_ohos`）。`exit_in_flight` 不改变这一类：`PrepareToTerminate` 探测已锁
+  `exit_state` 但主窗口随后被 `prevent_close` 保留时，关闭非主窗口仍只销毁该窗口（基线行为），
+  不会整进程退出；只有关闭最后窗口或主窗口才走 gate。
 - **`other_live_windows` 定义（与 D3 存活性判定一致）**：只统计 `windows` store 中**其他存活的
-  UIAbility 根窗口**（主窗口/独立 UIAbility 窗口）；Float/SubWindow 子窗口是所属 UIAbility 的
+  UIAbility 根窗口**（主窗口/独立 UIAbility 窗口），且排除 `ohos_pending_close` 中正在关闭的窗口
+  （`ohos_live_window_ids_excluding_pending`；`PrepareToTerminate` 主交接探测用同一口径）；
+  Float/SubWindow 子窗口是所属 UIAbility 的
   附属，不计入（与 `hasLiveUIAbilityWindows*` 同口径）。所属 UIAbility stage 终止时系统一并销毁其
   Float 子窗口：每个子窗口各自收到 `WindowDestroy` → runtime 清理 store/registry 并派发一次
   `Destroyed`。仅剩主窗口 + Float 子窗口时关主窗口 → 无存活独立 UIAbility stage → `ExitGate`。
@@ -809,7 +814,8 @@ ohos_close_action(
   - registry 单测：主 stage 提升后插件 lifecycle 事件序列（destroy→create→ui-context-ready）、
     readiness 要求满足、`dispatch_main_thread_event` 在 ui-context-ready 前被拒。
 - **tauri-runtime-wry**：
-  - `ohos_close_action` 决策表（含 exit_in_flight、无其他窗口、主/独立/SubWindow）；
+  - `ohos_close_action` 决策表（含 exit_in_flight、无其他窗口、主/独立/SubWindow；exit_in_flight
+    只影响主窗口/最后窗口，非主窗口有其他存活窗口时仍 `DestroyWindow`）；
     `other_live_windows` 不计 Float/SubWindow 子窗口（主 + Float-only → `ExitGate`）。
   - 主窗口关闭+其他窗口：不派发 ExitRequested、不设 exit_state、不设 ControlFlow::Exit；
     close-ability 被调用；Destroyed 一次。
