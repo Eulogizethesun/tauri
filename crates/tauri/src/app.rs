@@ -115,7 +115,10 @@ impl ExitRequestApi {
   ///     the main UIAbility window while another UIAbility window is still
   ///     alive is NOT an exit: the runtime closes only the main UIAbility and
   ///     dispatches no `ExitRequested`, so the surviving windows keep the
-  ///     session running. After the probe accepted the exit (API 12-14 and
+  ///     session running (once an exit is already in flight -- an accepted
+  ///     termination probe, the last-window gate or `AppHandle::exit` --
+  ///     closing any window proceeds with the exit and tears down the
+  ///     surviving windows too). After the probe accepted the exit (API 12-14 and
   ///     API 15+ system termination), the ability hands the request to the same
   ///     close interceptors, but the exit is already in flight, so the gate
   ///     completes the teardown without dispatching `ExitRequested` again;

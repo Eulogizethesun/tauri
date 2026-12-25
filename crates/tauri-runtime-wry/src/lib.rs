@@ -701,8 +701,24 @@ unsafe impl Sync for WindowsStore {}
 /// `ExitRequested` run events (the window-close and LoopDestroyed paths can
 /// both fire). Compiled everywhere because it is threaded through structs
 /// shared with non-OHOS code; adding a cfg would cost six more cfg sites.
+///
+/// `.0` is the dedup latch: an `ExitRequested` was dispatched and the exit is
+/// in flight. `.1` marks the tentative case where `.0` was latched by an
+/// accepted `PrepareToTerminate` probe whose close handshake
+/// (`requestWindowClose(0)` -> `CloseRequested`) has not settled yet. A
+/// window-level `prevent_close` veto on that handshake cancels the
+/// termination, so `on_close_requested_ohos` reverts `.0` together with `.1`
+/// (otherwise a later main-window close with surviving UIAbility windows
+/// would see a stale `exit_in_flight` and exit the whole app instead of
+/// `CloseAbilityOnly`). Every confirmed/terminal exit writer clears `.1`.
 #[derive(Debug)]
-pub struct ExitState(pub AtomicBool);
+pub struct ExitState(pub AtomicBool, pub AtomicBool);
+
+impl ExitState {
+  fn new(exit_state: bool) -> Self {
+    Self(AtomicBool::new(exit_state), AtomicBool::new(false))
+  }
+}
 
 /// The state owned by the main thread and accessed from dispatchers.
 #[derive(Debug, Clone)]
@@ -3724,7 +3740,7 @@ impl<T: UserEvent> Wry<T> {
     let web_context = WebContextStore::default();
 
     let windows = Arc::new(WindowsStore(RefCell::new(BTreeMap::default())));
-    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let exit_state = Arc::new(ExitState::new(false));
     let window_id_map = WindowIdStore::default();
 
     let context = Context {
@@ -5428,7 +5444,9 @@ fn handle_event_loop<T: UserEvent>(
           let (tx, rx) = channel();
           callback(RunEvent::ExitRequested { code: None, tx });
           let _ = rx.try_recv();
-          // Mark ExitRequested as sent to prevent duplication
+          // Mark ExitRequested as sent to prevent duplication (terminal: the
+          // teardown has already begun, so clear the tentative probe mark).
+          exit_state.1.store(false, Ordering::SeqCst);
           exit_state.0.store(true, Ordering::SeqCst);
           // On OHOS, the system has begun teardown at LoopDestroyed; prevent_exit cannot stop it
           // Still fire ExitRequested to let user code perform cleanup
@@ -5502,7 +5520,11 @@ fn handle_event_loop<T: UserEvent>(
           answer.prevent();
         } else {
           // Termination will proceed — dedup the later teardown ExitRequested.
+          // The latch is tentative until the close handshake settles: a
+          // window-level `prevent_close` veto on the follow-up CloseRequested
+          // reverts both fields (see `on_close_requested_ohos`).
           exit_state.0.store(true, Ordering::SeqCst);
+          exit_state.1.store(true, Ordering::SeqCst);
         }
       }
       // Exit already in flight (explicit app.exit() / restart): allow the
@@ -5739,7 +5761,10 @@ fn handle_event_loop<T: UserEvent>(
           // fallback) still dispatches ExitRequested instead of being deduped
           // away for the rest of the process lifetime (review R34).
           #[cfg(target_env = "ohos")]
-          exit_state.0.store(true, Ordering::SeqCst);
+          {
+            exit_state.1.store(false, Ordering::SeqCst);
+            exit_state.0.store(true, Ordering::SeqCst);
+          }
           // OHOS: unlike the old comment claimed, ControlFlow::Exit IS consumed
           // here — the tao OHOS backend maps it (after each MainEvent dispatch)
           // to its pending-exit flag, which dispatches LoopDestroyed and then
@@ -6247,6 +6272,21 @@ fn ohos_clear_pending_close_for_failures(
   }
 }
 
+/// Reverts the tentative `exit_state` latch when a window-level
+/// `prevent_close` veto cancels the close handshake of an accepted
+/// `PrepareToTerminate` probe. Returns `true` if a tentative latch was
+/// reverted. Kept out of `#[cfg(target_env = "ohos")]` so host builds
+/// type-check and test it; the call site is OHOS-only.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_revert_tentative_exit_on_close_veto(exit_state: &ExitState) -> bool {
+  if exit_state.1.swap(false, Ordering::SeqCst) {
+    exit_state.0.store(false, Ordering::SeqCst);
+    true
+  } else {
+    false
+  }
+}
+
 /// OHOS variant of `on_close_requested`: the destruction INITIATOR side of the
 /// confirmation-driven rework (design D2).
 ///
@@ -6345,6 +6385,15 @@ fn on_close_requested_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wi
   });
   if let Ok(true) = rx.try_recv() {
     // User prevented close: no destroy request, no accounting change.
+    // If this CloseRequested is the handshake of an accepted
+    // PrepareToTerminate probe, the veto cancels that termination: revert the
+    // tentative exit_state latch so later closes route normally (main window
+    // with surviving UIAbility windows -> CloseAbilityOnly, not ExitGate).
+    if ohos_revert_tentative_exit_on_close_veto(&ctx.exit_state) {
+      log::info!(
+        "[wry] CloseRequested veto reverted the tentative PrepareToTerminate exit latch"
+      );
+    }
     return;
   }
   ohos_dispatch_close_ohos(ctx, window_id);
@@ -6593,6 +6642,7 @@ fn ohos_main_window_close_gate<T: UserEvent>(
         // Same order as the destruction executor; see ohos_dispatch_destroyed.
         ohos_dispatch_destroyed(callback, label, window_wrapper.window_event_listeners);
       }
+      exit_state.1.store(false, Ordering::SeqCst);
       exit_state.0.store(true, Ordering::SeqCst);
       *control_flow = ControlFlow::Exit;
     }
@@ -6770,6 +6820,7 @@ fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Windo
       should_prevent
     );
     if !should_prevent {
+      exit_state.1.store(false, Ordering::SeqCst);
       exit_state.0.store(true, Ordering::SeqCst);
       // The #100 chain is the only process exit: propagate to tao's
       // pending-exit check at the end of this MainEvent dispatch.
@@ -9293,13 +9344,41 @@ mod ohos_close_action_tests {
     assert!(ohos_close_ability_attempt_clear_expired(&map, t0).is_empty());
   }
 
+  // An accepted PrepareToTerminate probe latches exit_state tentatively; the
+  // follow-up requestWindowClose(0) can still be vetoed by window-level
+  // prevent_close. That veto cancels the termination, so the tentative latch
+  // must be reverted -- otherwise a later main-window close with a surviving
+  // UIAbility window would see exit_in_flight and exit the whole app instead
+  // of routing through CloseAbilityOnly.
+  #[test]
+  fn close_veto_reverts_tentative_exit_state() {
+    let exit_state = ExitState(AtomicBool::new(true), AtomicBool::new(true));
+    assert!(ohos_revert_tentative_exit_on_close_veto(&exit_state));
+    assert!(!exit_state.0.load(Ordering::SeqCst));
+    assert!(!exit_state.1.load(Ordering::SeqCst));
+    // A second veto has nothing left to revert.
+    assert!(!ohos_revert_tentative_exit_on_close_veto(&exit_state));
+    assert!(!exit_state.0.load(Ordering::SeqCst));
+  }
+
+  // A confirmed exit (explicit app.exit() / gate / all-closed) is not
+  // tentative: a window-level close veto must leave exit_state set so the
+  // teardown already in flight is not forgotten.
+  #[test]
+  fn close_veto_keeps_confirmed_exit_state() {
+    let exit_state = ExitState::new(true);
+    assert!(!ohos_revert_tentative_exit_on_close_veto(&exit_state));
+    assert!(exit_state.0.load(Ordering::SeqCst));
+    assert!(!exit_state.1.load(Ordering::SeqCst));
+  }
+
   // Last window + ExitRequested veto: the close is cancelled, nothing is
   // removed, no Destroyed, no exit.
   #[test]
   fn last_window_gate_prevented_cancels_without_teardown() {
     let windows = store_with(&[(0, "main")]);
     let registry = registry_with(&[(0, true)]);
-    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let exit_state = Arc::new(ExitState::new(false));
     let pending_close = Arc::new(Mutex::new(HashSet::new()));
     let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -9335,7 +9414,7 @@ mod ohos_close_action_tests {
   fn last_window_gate_unprevented_exits_once_for_independent_root() {
     let windows = store_with(&[(3, "worker")]);
     let registry = registry_with(&[(3, true)]);
-    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let exit_state = Arc::new(ExitState::new(false));
     let pending_close = Arc::new(Mutex::new(HashSet::new()));
     let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -9388,7 +9467,7 @@ mod ohos_close_action_tests {
   fn system_destroy_of_main_with_survivor_keeps_session_and_dispatches_destroyed_once() {
     let windows = store_with(&[(0, "main"), (1, "worker")]);
     let registry = registry_with(&[(0, true), (1, true)]);
-    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let exit_state = Arc::new(ExitState::new(false));
     let pending_close = Arc::new(Mutex::new(HashSet::new()));
     let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
     ohos_pending_close_insert(&pending_close, &WindowId::from(0));
@@ -9448,7 +9527,7 @@ mod ohos_close_action_tests {
   fn system_destroy_of_last_window_falls_back_to_exit_once() {
     let windows = store_with(&[(0, "main")]);
     let registry = registry_with(&[(0, true)]);
-    let exit_state = Arc::new(ExitState(AtomicBool::new(false)));
+    let exit_state = Arc::new(ExitState::new(false));
     let pending_close = Arc::new(Mutex::new(HashSet::new()));
     let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -9496,7 +9575,7 @@ mod ohos_close_action_tests {
   fn system_destroy_after_gate_does_not_repeat_exit_requested() {
     let windows = store_with(&[(0, "main")]);
     let registry = registry_with(&[(0, true)]);
-    let exit_state = Arc::new(ExitState(AtomicBool::new(true)));
+    let exit_state = Arc::new(ExitState::new(true));
     let pending_close = Arc::new(Mutex::new(HashSet::new()));
     let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
     let events = Rc::new(RefCell::new(Vec::new()));

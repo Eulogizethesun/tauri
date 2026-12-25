@@ -475,8 +475,11 @@ primary 独立 stage，`AbilityStageRegistry` 需重新选择 primary（D4）。
 ### D8 tauri-runtime-wry 关窗/退出拆分
 
 **状态**：`windows: HashMap<WindowId, Window>`, `ohos_main_window_registry: HashMap<WindowId,bool>`
-（bool=UIAbility kind）, `ohos_pending_close: HashSet<WindowId>`, `exit_state: AtomicBool`,
-`control_flow`。
+（bool=UIAbility kind）, `ohos_pending_close: HashSet<WindowId>`, `exit_state: (AtomicBool,
+AtomicBool)`（`.0` = 去重锁存，`.1` = 该锁存来自已被接受的 `PrepareToTerminate` 探测、其
+`requestWindowClose(0)` 关闭握手尚未落定；`control_flow`）。探测接受后主窗口的
+`CloseRequested` 若被窗口级 `prevent_close` 否决，撤销两个字段（`ohos_revert_tentative_exit_on_close_veto`），
+之后关主窗口仍按 `CloseAbilityOnly` 处理而不是 `ExitGate`；其余确认/终态写者清 `.1`。
 
 **判定函数**（新纯函数，便于单测）：
 ```
@@ -496,7 +499,8 @@ ohos_close_action(
 - 其余（独立 UIAbility / SubWindow，非最后窗口）→ `DestroyWindow`（现有
   `ohos_initiate_destroy_ohos`）。`exit_in_flight` 不改变这一类：`PrepareToTerminate` 探测已锁
   `exit_state` 但主窗口随后被 `prevent_close` 保留时，关闭非主窗口仍只销毁该窗口（基线行为），
-  不会整进程退出；只有关闭最后窗口或主窗口才走 gate。
+  不会整进程退出；只有关闭最后窗口或主窗口才走 gate。该否决同时撤销暂定 `exit_state`
+  （见上），所以之后再关主窗口也恢复为 `CloseAbilityOnly`。
 - **`other_live_windows` 定义（与 D3 存活性判定一致）**：只统计 `windows` store 中**其他存活的
   UIAbility 根窗口**（主窗口/独立 UIAbility 窗口），且排除 `ohos_pending_close` 中正在关闭的窗口
   （`ohos_live_window_ids_excluding_pending`；`PrepareToTerminate` 主交接探测用同一口径）；
