@@ -179,10 +179,10 @@ Ability 实例」改为「至少一个 UIAbility 实例存活」**；同时把�
 5. 存活窗口继续运行；主指针已提升（D4）；Rust readiness 已重新武装（D7）。
 6. `terminateSelf` 失败处理：同步失败（桥接不可用等）→ 立即移除 pending close 并 warn（窗口保持，
    可重试）；异步失败（`terminateSelf()` reject / 窗口仍在）→ `ohos_pending_close` 条目带
-   `attempt_id` + 截止时间（如 5s），到期由下一次 CloseRequested 或定时器清除（仿照
-   `ohos_clear_failed_destroy_guards`，`tauri-runtime-wry/src/lib.rs:5817-5827`），或 ArkTS 回发
-   `close-ability-failed` 事件清除 pending；避免陈旧 pending 把下一次用户关闭误判为销毁回环
-   （`lib.rs:5902-5955`、`6174-6240`）。
+   `attempt_id` + 截止时间（5s），到期由下一次 CloseRequested 或定时器清除（仿照
+   `ohos_clear_failed_destroy_guards`，`tauri-runtime-wry/src/lib.rs:5817-5827`）；ArkTS 侧
+   `terminateSelf` 失败只记日志、不回发事件，因此没有独立的失败事件通道，靠 TTL 兜底；避免陈旧
+   pending 把下一次用户关闭误判为销毁回环（`lib.rs:5902-5955`、`6174-6240`）。
 
 **最后窗口关闭流程**：复用现有 gate 决策，但「last window」判定泛化到任意存活的 UIAbility 根窗口（D8）。若最后
 窗口是独立 UIAbility 窗口，先派发 `ExitRequested`（可 prevent），未阻止则走退出链终止全部实例。
@@ -510,10 +510,10 @@ ohos_close_action(
     WindowDestroy(0) 回环）。
   - 失败回退：若桥接调用同步失败（如会话不可用），立即移除 pending close 并记录 warn（窗口保持，
     可重试）；若 `terminateSelf()` 异步失败（reject/窗口仍在），pending 条目带 `attempt_id` +
-    截止时间（如 5s），到期由下一次 CloseRequested 或定时器清除，或 ArkTS 回发
-    `close-ability-failed` 事件清除（同 D1 步骤 6；仿照 `ohos_clear_failed_destroy_guards`，
-    `lib.rs:5817-5827`），避免陈旧 pending 把下一次用户关闭误判为销毁回环
-    （`lib.rs:5902-5955`、`:6174-6240`）。
+    截止时间（5s），到期由下一次 CloseRequested 或定时器清除；ArkTS 侧失败只记日志、不回发
+    事件，没有 `close-ability-failed` 通道，靠 TTL 兜底（同 D1 步骤 6；仿照
+    `ohos_clear_failed_destroy_guards`，`lib.rs:5817-5827`），避免陈旧 pending 把下一次用户关闭
+    误判为销毁回环（`lib.rs:5902-5955`、`:6174-6240`）。
 - 若 `ExitGate`：
   - `ohos_main_window_close_gate` 泛化：不再硬编码 `registry_says_main && os == Some(0)` 条件
     进入；对任意最后窗口生效。决策：
@@ -747,6 +747,7 @@ ohos_close_action(
 | `crates/tauri-runtime-wry/src/lib.rs` | `OhosCloseAction`/`ohos_close_action` 纯函数 + 单测；`ohos_dispatch_close_ohos` 三分支；`ohos_main_window_close_gate` 泛化到任意最后窗口；`ohos_destroy_message_ohos` 仅处理 `Message::Window(id, Destroy)`（系统销毁走 `on_close_requested_ohos`/`on_window_close_ohos`，`ohos_destroy_message_ohos` 不重复 gate）；`ohos_initiate_close_ability_ohos`（调用 close-ability 桥接）；`on_window_close_ohos`/`ohos_all_closed_exit_predicate` 复核；registry/store 清理；日志与错误处理 |
 | `crates/tauri/src/window/mod.rs` | `close()`/`destroy()` OHOS 注释：主窗口有存活窗口时只关闭主 Ability；最后窗口关闭触发退出；`hide` 限制说明 |
 | `crates/tauri/src/app.rs` | `ExitRequested`/`prevent_exit`/`AppHandle::exit` OHOS 文档更新（最后窗口退出语义、主窗口关闭不再必然 ExitRequested） |
+| `crates/tauri/src/tray/mod.rs` | OHOS 默认 `QuickOperationConfig` 的 `module_name` 由 `Some("entry")` 改为 `None`（不写死入口模块名，由平台按 bundle 解析） |
 | 单测 | `ohos_close_action` 决策表；gate 泛化；Destroyed 一次；prevent_exit 在最后窗口仍有效；主窗口关闭不设 exit_state/ControlFlow::Exit |
 
 ### 6.4 tao（`.option-b-tao`）
@@ -812,7 +813,7 @@ ohos_close_action(
     `other_live_windows` 不计 Float/SubWindow 子窗口（主 + Float-only → `ExitGate`）。
   - 主窗口关闭+其他窗口：不派发 ExitRequested、不设 exit_state、不设 ControlFlow::Exit；
     close-ability 被调用；Destroyed 一次。
-  - pending close 异步失败：`attempt_id`/截止时间到期或 `close-ability-failed` 事件清除 pending；
+  - pending close 异步失败：`attempt_id`/截止时间（5s TTL）到期清除 pending；
     下一次用户关闭正常走新流程而非回环分支。
   - 最后窗口关闭（主或独立）：ExitRequested 可 prevent；prevent 后窗口保留；不 prevent 则
     Destroyed + exit_state + ControlFlow::Exit。

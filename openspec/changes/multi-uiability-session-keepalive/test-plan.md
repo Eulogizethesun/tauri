@@ -34,7 +34,7 @@
 |---|---|---|
 | ArkTS | `native_ability/src/test/LocalUnit.test.ets` | 主销毁+存活 stage → 会话未 closing/dispose、primary 提升、context/stage 重绑、插件生命周期 destroy→create 顺序；`onWindowStageDestroy` 置 `handoffPending` 不 enqueue `destroyWindowStageIfActive`、`onWindowStageDestroy(0)` 只调一次；`rebindPrimary` 后 `uiContextReady`/`uiContextLifecycleReady` 恢复、迟到 `detachComponent` 因 epoch 为 no-op；最后 stage 销毁 → 最终 teardown 一次（幂等）；primary 独立 stage 销毁 → primary 重选；terminateAll 顺序与超时、与 `close-ability` 共享守卫；活跃会话检测在 `publishStorage`/`WindowManager.init` 前早退、不重复 prepare/init；既有独占测试更新 |
 | Rust | `crates/ability`（registry/session/lifecycle/derive） | `on_primary_stage_promoted` → `PrimaryStagePromoted`（destroy→create→ui-context-ready）恢复 readiness、`session_active` 保持、`WindowStageDestroyed` 不重置插件 `activated`、不派发 `AbilityDestroyed`/`Event::Destroy`、`Event::WindowDestroy{0}` 一次；最终 `on_ability_destroy` 关闭 runtime；`dispose_window_render(0)` 只删 window 0；close-ability/terminate 请求解析；registry 生命周期重放；`createSubWindow` 会话级静态分派（旧 Ability 实例销毁后仍可用） |
-| tauri | `crates/tauri-runtime-wry` | `ohos_close_action` 决策表；`other_live_windows` 不计 Float/SubWindow（主+Float-only → `ExitGate`）；主窗口关+其他窗口：无 ExitRequested/exit_state/ControlFlow::Exit、close-ability 调用、Destroyed 一次；pending 异步失败按 `attempt_id`/截止时间/`close-ability-failed` 清除；最后窗口（主/独立）ExitRequested + prevent_exit；系统 WindowDestroy 主窗口+其他窗口经 `on_close_requested_ohos`/`on_window_close_ohos`：移除 store/registry、Destroyed、不退出；`ohos_all_closed_exit_predicate` 兜底 |
+| tauri | `crates/tauri-runtime-wry` | `ohos_close_action` 决策表；`other_live_windows` 不计 Float/SubWindow（主+Float-only → `ExitGate`）；主窗口关+其他窗口：无 ExitRequested/exit_state/ControlFlow::Exit、close-ability 调用、Destroyed 一次；pending 异步失败按 `attempt_id`/截止时间（5s TTL）清除；最后窗口（主/独立）ExitRequested + prevent_exit；系统 WindowDestroy 主窗口+其他窗口经 `on_close_requested_ohos`/`on_window_close_ohos`：移除 store/registry、Destroyed、不退出；`ohos_all_closed_exit_predicate` 兜底 |
 
 ## 3. 设备集成用例
 
@@ -70,8 +70,10 @@
   - `zombieCloseTests` 在 `TestRunner.svelte` 的 `allTests` 中排到最前（先于任何 UIAbility
     派生用例）：`ut_main_window_close_prevented_keeps_accounting` 的前提是“主窗是最后一个
     存活 UIAbility 根窗口”，此时关主窗走 `ExitRequested` 否决臂；若在派生实例存活时重跑，
-    该用例通过 `getAllWindows()` 检测到残留 `test-uiability-*` / `test-uia-racy-*` /
-    `test-transparent-*` 窗口时显式 skip，不误判为失败。
+    该用例通过 `getAllWindows()` 检测到残留独立 UIAbility 窗口（标签前缀
+    `test-uiability-*` / `test-uia-racy-*` / `test-x3-*` / `uia_*` / `uia3_*` /
+    `test-transparent-*`，但 `test-transparent-borderless-*` 是 SubWindow 不算根窗口，排除）时显式
+    skip，不误判为失败。
   - 该用例会临时打开退出确认模式（`set_exit_confirmation(true)`）以触发
     `confirm-exit-requested`；demo 页面 `App.svelte` 同时监听该事件并弹出“退出应用 / 确认退出？”
     对话框。用例在打开确认模式前设置 `window.__TAURI_TEST_EXIT_CONFIRM_SUPPRESS__`

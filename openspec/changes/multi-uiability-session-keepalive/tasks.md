@@ -120,7 +120,7 @@ ArkTS 改动后一律清 `oh_modules` + CompileArkTS 缓存重建（R6）。
       `Destroyed` 顺序
 - [x] 2.4 `ohos_initiate_close_ability_ohos`：调用 `AppControlExt::close_ability`（经
       `OpenHarmonyApp`）；同步失败清 pending + warn；异步失败 pending 带 `attempt_id` + 截止时间
-      （如 5s）到期清除，或 ArkTS 回发 `close-ability-failed` 事件清除（仿照
+      （5s TTL）到期清除（ArkTS 侧失败只记日志、无回发事件；仿照
       `ohos_clear_failed_destroy_guards`）
 - [x] 2.5 系统销毁落点改为真实路径：系统 `WindowDestroy(0)` 经 tao `MainEvent::WindowDestroy` →
       `handle_window_destroy` → `CloseRequested`+`Destroyed` → runtime-wry `on_close_requested_ohos`

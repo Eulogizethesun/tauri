@@ -2048,9 +2048,10 @@ impl<R: Runtime> Window<R> {
   ///   directly. Closing the main UIAbility window (id 0) while another
   ///   UIAbility window is still alive only closes the main UIAbility: the
   ///   bridge session stays alive and the surviving windows keep working (the
-  ///   OS-level main window is system-managed and an in-app destroy is rejected
-  ///   by the bridge; the `Destroyed` event follows once the system confirms
-  ///   the destruction). The last window (any kind) goes through the exit gate,
+  ///   OS-level main window is system-managed; an in-app destroy routes
+  ///   through the same close-ability path instead of the bridge
+  ///   destroy-window, and the `Destroyed` event follows once the system
+  ///   confirms the destruction). The last window (any kind) goes through the exit gate,
   ///   which still dispatches `ExitRequested` (so
   ///   [`crate::ExitRequestApi::prevent_exit`] can cancel the destroy); if not
   ///   prevented, the window is torn down and the app exits. When the system

@@ -5893,6 +5893,17 @@ fn ohos_pending_close_insert(set: &Mutex<HashSet<WindowId>>, id: &WindowId) {
     .insert(*id);
 }
 
+/// Non-consuming membership check of the in-flight close guard. Used by the
+/// `Message::Destroy` initiator to stay idempotent while a close/destroy is
+/// already in flight for the same window.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_pending_close_contains(set: &Mutex<HashSet<WindowId>>, id: &WindowId) -> bool {
+  set
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .contains(id)
+}
+
 /// Returns whether the window had an unconfirmed destroy in flight. Taking the
 /// registration here (not peeking) is what keeps a duplicate loopback
 /// (`notifyWindowClose` fires from both the SubWindowPage button and
@@ -6069,6 +6080,25 @@ fn ohos_close_action(
   } else {
     OhosCloseAction::DestroyWindow
   }
+}
+
+/// OHOS: candidate live window ids for the close decision, excluding windows
+/// whose close/destroy is already in flight (`ohos_pending_close`). A window
+/// being torn down must not count as a surviving UIAbility root: closing the
+/// main window while an independent window's Destroyed is still pending must
+/// route through the exit gate, not `CloseAbilityOnly` (which would terminate
+/// the main Ability and, if the app vetoes the fallback all-closed
+/// ExitRequested, leave zero windows with the main Ability already gone).
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+fn ohos_live_window_ids_excluding_pending(
+  live_window_ids: &HashSet<WindowId>,
+  pending_close: &HashSet<WindowId>,
+) -> HashSet<WindowId> {
+  live_window_ids
+    .iter()
+    .copied()
+    .filter(|id| !pending_close.contains(id))
+    .collect()
 }
 
 /// OHOS: `other_live_windows` of the D8 decision table, pure. Counts only
@@ -6323,7 +6353,7 @@ fn ohos_route_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wind
   use tao::platform::ohos::WindowExtOpenHarmony;
 
   let registry_says_main = ohos_registry_is_main(&ctx.ohos_main_window_registry, &window_id);
-  let (os_window_id, label, other_live_windows) = {
+  let (os_window_id, label, live_window_ids) = {
     let windows_ref = ctx.windows.0.borrow();
     let os_window_id = windows_ref
       .get(&window_id)
@@ -6331,14 +6361,20 @@ fn ohos_route_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wind
       .and_then(|w| w.window_id());
     let label = windows_ref.get(&window_id).map(|w| w.label.clone());
     let live_window_ids: HashSet<WindowId> = windows_ref.keys().copied().collect();
-    drop(windows_ref);
+    (os_window_id, label, live_window_ids)
+  };
+  let other_live_windows = {
+    let pending = ctx
+      .ohos_pending_close
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let candidates = ohos_live_window_ids_excluding_pending(&live_window_ids, &pending);
+    drop(pending);
     let registry = ctx
       .ohos_main_window_registry
       .lock()
       .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let other_live_windows =
-      ohos_other_live_uiability_windows(&live_window_ids, &registry, &window_id);
-    (os_window_id, label, other_live_windows)
+    ohos_other_live_uiability_windows(&candidates, &registry, &window_id)
   };
   let exit_in_flight = ctx.exit_state.0.load(Ordering::SeqCst);
 
@@ -6513,7 +6549,7 @@ fn ohos_main_window_close_gate<T: UserEvent>(
     callback(RunEvent::ExitRequested { code: None, tx });
     let prevent = matches!(rx.try_recv(), Ok(ExitRequestedEventAction::Prevent));
     log::info!(
-      "[wry] ExitRequested (main window close) should_prevent: {}",
+      "[wry] ExitRequested (last window close) should_prevent: {}",
       prevent
     );
     prevent
@@ -6523,7 +6559,7 @@ fn ohos_main_window_close_gate<T: UserEvent>(
     OhosExitGateAction::Cancel => {
       // Close cancelled: store/registry untouched, window commands keep
       // working (the report's zombie state is exactly what this arm avoids).
-      log::info!("[wry] main window close cancelled by ExitRequested veto (label {label})");
+      log::info!("[wry] last window close cancelled by ExitRequested veto (label {label})");
     }
     OhosExitGateAction::ProceedTeardown | OhosExitGateAction::TeardownAndExit => {
       // Teardown first, then the exit request: Destroyed is truthful at this
@@ -6736,6 +6772,22 @@ fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Windo
 fn ohos_destroy_message_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: WindowId) {
   let in_store = ctx.windows.0.borrow().contains_key(&window_id);
   if !in_store {
+    return;
+  }
+  // Idempotent while a close/destroy for this window is already in flight:
+  // a second destroy dispatch (or a programmatic destroy racing a user close)
+  // must not re-issue the OS request or re-arm the guard.
+  if ohos_pending_close_contains(&ctx.ohos_pending_close, &window_id)
+    || ohos_close_ability_attempt_is_live(
+      &ctx.ohos_close_ability_pending,
+      &window_id,
+      Instant::now(),
+    )
+  {
+    log::info!(
+      "[wry] Destroy for runtime window {} while a close is already in flight -- ignored",
+      window_id.as_u32()
+    );
     return;
   }
   ohos_route_close_ohos(ctx, window_id);
@@ -8741,6 +8793,28 @@ mod ohos_destroy_failure_guard_tests {
 
     assert!(has(&pending, 10)); // not the failed destroy's window: untouched
     assert!(!has(&pending, 4)); // the failed destroy's window: cleared
+  }
+
+  // A window whose close/destroy is already in flight is not a surviving
+  // UIAbility root: closing the main window while an independent window's
+  // Destroyed is still pending must not count that pending window as a
+  // survivor (that would route to CloseAbilityOnly instead of the exit gate).
+  #[test]
+  fn pending_close_window_does_not_count_as_surviving_root() {
+    let live: HashSet<WindowId> = [WindowId::from(0), WindowId::from(1)].into_iter().collect();
+    let mut pending_set = HashSet::new();
+    pending_set.insert(WindowId::from(1));
+    let candidates = ohos_live_window_ids_excluding_pending(&live, &pending_set);
+    assert!(!candidates.contains(&WindowId::from(1)));
+    assert!(candidates.contains(&WindowId::from(0)));
+    let registry: HashMap<WindowId, bool> = [(WindowId::from(0), true), (WindowId::from(1), true)]
+      .into_iter()
+      .collect();
+    assert!(!ohos_other_live_uiability_windows(
+      &candidates,
+      &registry,
+      &WindowId::from(0)
+    ));
   }
 }
 
