@@ -1,8 +1,8 @@
 import type { TestCase } from '../test-runner';
-import { skipOnMobile } from '../test-runner';
+import { skip, skipOnMobile } from '../test-runner';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getAllWindows, getCurrentWindow } from '@tauri-apps/api/window';
 import { platform } from '@tauri-apps/plugin-os';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 
@@ -93,12 +93,47 @@ export const zombieCloseTests: TestCase[] = [
     timeout: 20000,
     fn: async () => {
       await requireOhos();
-      await invoke('set_exit_confirmation', { enabled: true });
+      // Option B: an independent UIAbility root survives the main window's
+      // close. With one alive, closing the main window is a per-Ability
+      // handoff (no ExitRequested), so this veto premise — the main window is
+      // the LAST live UIAbility root — does not hold. TestRunner runs
+      // zombieCloseTests first (before any UIAbility spawn), so Run All meets
+      // the premise; a re-run after a spawn (leftover independent UIAbility
+      // windows) skips honestly instead of turning the close into a handoff
+      // that would destroy the main window and leave the demo app's confirm
+      // mode armed with no page to disarm it.
+      // Sub-windows (test-transparent-borderless-*, created with
+      // OHOSWindowKind::SubWindow) are not UIAbility roots and must not trip
+      // the skip.
+      const spawned = (await getAllWindows()).filter(
+        (w) =>
+          w.label.startsWith('test-uiability-') ||
+          w.label.startsWith('test-uia-racy-') ||
+          w.label.startsWith('test-x3-') ||
+          w.label.startsWith('uia_') ||
+          w.label.startsWith('uia3_') ||
+          (w.label.startsWith('test-transparent-') &&
+            !w.label.startsWith('test-transparent-borderless-')),
+      );
+      if (spawned.length > 0) {
+        skip(
+          `independent UIAbility window(s) alive (${spawned.map((w) => w.label).join(', ')}); ` +
+            'this case needs the main window to be the last live UIAbility root',
+        );
+      }
+      // Keep the demo's product confirm dialog (App.svelte also listens to
+      // confirm-exit-requested) out of the automated run: the dialog would
+      // linger on screen after this case and a stray "Yes" would invoke
+      // process|exit (explicit exit), sweeping any surviving independent
+      // UIAbility windows. The test's own listener below still receives the event.
       let confirmEvents = 0;
-      const unlisten = await listen('confirm-exit-requested', () => {
-        confirmEvents++;
-      });
+      let unlisten: (() => void) | undefined;
       try {
+        (window as any).__TAURI_TEST_EXIT_CONFIRM_SUPPRESS__ = true;
+        await invoke('set_exit_confirmation', { enabled: true });
+        unlisten = await listen('confirm-exit-requested', () => {
+          confirmEvents++;
+        });
         const beforeD = await countName('WindowEvent::Destroyed');
         await getCurrentWindow().close();
         // the veto round-trip (close → ExitRequested → prevent_exit → emit) is
@@ -133,7 +168,11 @@ export const zombieCloseTests: TestCase[] = [
         } catch {
           /* already gone */
         }
-        await invoke('set_exit_confirmation', { enabled: false });
+        try {
+          await invoke('set_exit_confirmation', { enabled: false });
+        } finally {
+          (window as any).__TAURI_TEST_EXIT_CONFIRM_SUPPRESS__ = false;
+        }
       }
     },
   },

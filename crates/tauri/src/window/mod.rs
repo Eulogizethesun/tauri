@@ -2021,7 +2021,22 @@ impl<R: Runtime> Window<R> {
   ///   `prevent_close`. On the bootstrap main window (id 0) the page-initiated
   ///   close is not intercepted. This API (and the JS
   ///   `getCurrentWindow().close()`) emits `WindowEvent::CloseRequested` and
-  ///   honors `prevent_close`.
+  ///   honors `prevent_close`. Once the close is accepted, what happens next
+  ///   depends on the window:
+  ///   - the main UIAbility window (id 0) while another UIAbility window is
+  ///     still alive closes only its own UIAbility: the bridge session stays
+  ///     alive, the surviving windows keep working, and no `ExitRequested` is
+  ///     dispatched (once an exit is already in flight -- an accepted
+  ///     termination probe, the exit gate or `AppHandle::exit` -- the close
+  ///     proceeds with the exit and tears down the surviving windows too);
+  ///   - an independent UIAbility window or a sub-window while another
+  ///     UIAbility window is still alive is destroyed on its own;
+  ///   - the last window (any kind) goes through the exit gate: `ExitRequested`
+  ///     is dispatched (so [`crate::ExitRequestApi::prevent_exit`] can cancel
+  ///     the close), and if the exit is not prevented the window is torn down
+  ///     and the app exits. Closing the main window while only sub-windows of
+  ///     its own UIAbility remain also counts as the last window, because
+  ///     sub-windows do not keep a UIAbility alive on their own.
   pub fn close(&self) -> crate::Result<()> {
     self.window.dispatcher.close().map_err(Into::into)
   }
@@ -2032,14 +2047,22 @@ impl<R: Runtime> Window<R> {
   ///
   /// - **OpenHarmony:** like on desktop, `destroy` skips
   ///   `WindowEvent::CloseRequested` and tears the window down
-  ///   directly. For the main window only the Rust-side lifecycle runs — the
-  ///   OS-level ability window is system-managed and an in-app destroy is
-  ///   rejected by the bridge (only sub-windows are destroyed OS-level).
-  ///   When the last window closes, the app cannot be kept alive: the
-  ///   `ExitRequested` event fires after the system has already committed to
-  ///   destroying the UIAbility window stage, so `prevent_exit` cannot revert
-  ///   it (the cancellable exception is the PC / 2-in-1 pre-close probe — see
-  ///   [`crate::ExitRequestApi::prevent_exit`]); there is no "app keeps
+  ///   directly. Closing the main UIAbility window (id 0) while another
+  ///   UIAbility window is still alive only closes the main UIAbility: the
+  ///   bridge session stays alive and the surviving windows keep working (the
+  ///   OS-level main window is system-managed; an in-app destroy routes
+  ///   through the same close-ability path instead of the bridge
+  ///   destroy-window, and the `Destroyed` event follows once the system
+  ///   confirms the destruction; once an exit is already in flight -- an
+  ///   accepted termination probe, the exit gate or `AppHandle::exit` -- the
+  ///   destroy proceeds with the exit and tears down the surviving windows
+  ///   too). The last window (any kind) goes through the exit gate,
+  ///   which still dispatches `ExitRequested` (so
+  ///   [`crate::ExitRequestApi::prevent_exit`] can cancel the destroy); if not
+  ///   prevented, the window is torn down and the app exits. When the system
+  ///   destroys the last window on its own (bypassing the gate), `ExitRequested`
+  ///   fires after the system has already committed to destroying the UIAbility
+  ///   window stage, so `prevent_exit` cannot revert it; there is no "app keeps
   ///   running with zero windows" form on this platform, and window-level
   ///   `prevent_close` is the equivalent capability.
   pub fn destroy(&self) -> crate::Result<()> {

@@ -11,6 +11,7 @@
 > - **问题六**:set_cursor_visible / set_ignore_cursor_events / set_cursor_icon / set_always_on_top 尚未测试 —— 前三者已 dispatch 到系统 API 但行为未验证,always_on_top 为 no-op 无 z-order API
 > - **问题七**(已修复 2026-09-17):spawned UIAbility 窗口创建期属性竞态 —— tao 侧 `PENDING_WINDOW_OPS` 队列至 stage 注册后回放,真机六项判据全过、299 例回归持平;连带发现的 Float 创建期同类竞态亦已修复并真机验证(2026-09-18,warn 23→0、300 例持平,见该节附注)
 > - **问题八**(已修复 2026-11-04):单主窗口应用 close 僵尸态 —— 根窗关窗被当作普通子窗走"先摘账后派发"路径,桥按设计拒绝 id 0,窗口存活而记账消失、全部窗口命令静默死亡;修复=主窗 ExitRequested 门+#100 终止链、子窗确认驱动记账(外部缺陷报告 TAURI-OHOS-BUG-MAIN-WINDOW-CLOSE-ZOMBIE)
+> - **问题九**(已修复 2026-12-23 方案 A / 2026-12-24 方案 B):主窗口关闭后同进程独立 WindowAbility 实例白屏 —— 主 Ability 销毁只 dispose 自己的桥接会话,不终止其他 UIAbility 实例。方案 A(openharmony-ability `ohdev-git`):应用退出前先收编同进程独立 UIAbility 窗口(`WindowManager.terminateIndependentAbilityWindows`,AppControlPlugin `terminate` 与 `NativeAbility.onDestroy` 两处挂钩),manual_tests §37.5 三条全过;方案 B(分支 `multi-uiability-session-keepalive`):桥接会话与主 Ability 生命周期解耦,主 Ability 销毁时若有存活独立窗口则把会话与主指针交接给存活窗口(主窗关、应用活),最后一个窗口关闭才最终 teardown 并退出
 >
 > **姊妹文档**:[多窗口特性实现文档.md](多窗口特性实现文档.md) 描述多窗口的正向实现(创建/路由/竞态);本文档专门记录正向文档未覆盖的遗留问题。
 
@@ -838,5 +839,105 @@ artcraft 应用(单主窗)前端 `getCurrent().close()`,两轮独立复现、复
 ### 已知限制(多 UIAbility 形态,Non-Goals 划走)
 
 - `terminateSelf` 只终结**调用方**(root)ability。进程内 spawned UIAbility 实例(多 UIAbility 专项用例留下)会保活进程,直至系统后台回收(实测 ~11 分钟:AMS prepare-terminate 拆三实例,`ProcessMgr isLast:0/0/1`,root 死后 660s);期间 exit path 每次唤醒重试 terminate、每条 `Synchronous bridge is not ready` warn(桥会话随 root 死)。**单实例(报告场景)terminateSelf → 唯一 ability → isLast:1 即死**——std 套件 exit 族(app.exit 同链)17 分钟内多次进程重启零拖延为实证。
-- 主窗关闭的"全应用终止"语义对 spawned UIAbility 实例**不扩散**(双判别防误杀的反面):spawned 实例的窗关闭走子窗臂、进程存活是当前形态;多 UIAbility 终止收编 = `multi-uiability-windows` change 另行。
+- 主窗关闭的"全应用终止"语义对 spawned UIAbility 实例**不扩散**(双判别防误杀的反面):spawned 实例的窗关闭走子窗臂、进程存活是当前形态;多 UIAbility 终止收编 = `multi-uiability-windows` change 另行。(2026-12-23 问题九修复后:主 Ability 退出前先收编同进程独立 WindowAbility 实例,不再残留 ~11 分钟;见问题九。2026-12-24 方案 B 后:多 UIAbility 形态下主窗关闭不再终止应用,而是把桥接会话交接给存活独立窗口,最后一个窗口关闭才最终 teardown 并退出——问题八的单主窗 close 语义仅对"无其他存活 UIAbility 窗口"的单窗口/最后窗口成立)
 - 双判别在本事件反向验证:系统拆 spawned 实例时,我们的代码正确按子窗臂处理其窗(destroy 19/18/13),零误杀。
+
+---
+
+## 问题九:主窗口关闭后独立 WindowAbility 实例白屏 —— 主 Ability 销毁只 dispose 自己会话,不终止同进程其他 UIAbility 实例
+
+> **状态**:已修复并真机验证通过。方案 A(2026-12-23,openharmony-ability `ohdev-git` 本地工作区)已落地;方案 B(2026-12-24,分支 `multi-uiability-session-keepalive`,openharmony-ability + tauri + tao 三仓,会话与主 Ability 生命周期解耦)已实现并验证,见下文"修复方案 B"。本问题即问题八"已知限制(多 UIAbility 形态)"里"多 UIAbility 终止收编另行"的具体化,并补上此前未写明的白屏症状。
+>
+> **背景**:旧 Eulogizethesun/ohdev(2026-10-15 PR #53 合入 dfb09929 起,至 2026-12-18 PR #162 `8db0232c` 重置前)带有 join 会话模型(`joinedExistingSession`/`activeSessionForModules`,spawned 实例加入主实例的桥接会话);12-18 该树被整体重置为 harmony-contrib main `d723ff89`(#93 `6f918c93` 的 `NativeWindowAbility` + #145 `9dcb506d` 的独立窗模型,均无 join),12-22 同步进 ohdev-git 后本问题形态成立。
+>
+> **关联代码**:
+> - [openharmony-ability `NativeAbility.onDestroy`](../../openharmony-ability/native_ability/src/main/ets/ability/NativeAbility.ets) —— 无条件 `BridgeHostRegistry.beginClosing(sessionId)` → `notifyBridgeLifecycle ability-destroy` → `releaseModuleBridges` → `dispose(sessionId)`,全程不看同进程是否还有别的 UIAbility 窗口
+> - [openharmony-ability `NativeWindowAbility`](../../openharmony-ability/native_ability/src/main/ets/ability/NativeWindowAbility.ets) —— `launchType: multiton` 的独立窗宿主;`onCreate` 认领 `INDEPENDENT_WINDOW_ID_PARAMETER`;不跑插件生命周期("the process-wide initializer and the main EntryAbility session own that")
+> - [openharmony-ability `AppControlPlugin`](../../openharmony-ability/plugins/app-control/src/main/ets/AppControlPlugin.ets) —— `terminate` 分支只调主 `context.abilityContext.terminateSelf()`(只终结调用方 Ability)
+> - [openharmony-ability `WindowManager`](../../openharmony-ability/native_ability/src/main/ets/window/WindowManager.ets) —— `terminateAbilityWindow(wid, cleanupAfter)` 是独立窗自己关闭的正常路径;`isWindowDestroying` 对 UIAbility 窗恒 false
+> - [tauri-runtime-wry `ohos_dispatch_close_ohos` / `ohos_main_window_close_gate`](../crates/tauri-runtime-wry/src/lib.rs) —— 主窗判别 = registry 真且 OS 窗 id==0;未 prevent 即 `ControlFlow::Exit` → tao `app.terminate(&env, 0)`
+> - [tao `run_return` / `window.rs`](../../tao/src/platform_impl/ohos/) —— `ControlFlow::Exit` → `p.exit.set(true)` → `dispatch_loop_destroyed_once` + `app.terminate`
+
+### 现象
+
+桌面 2in1 形态,应用同时有主窗口和用 `OHOSWindowKind::UIAbility` / `create_ui_ability_window` 建的独立窗口(多实例 `WindowAbility extends NativeWindowAbility`)时:主窗口点 ✕ 确认退出 → 独立窗口**变白屏**、不再响应;主 Ability 的桥接会话已随其销毁,进程残留约 11 分钟才被系统回收(与问题八已知限制的 ~11 分钟实测一致,但当时只记了"保活进程",没记白屏)。
+
+**不命中范围**:默认 `WebviewWindowBuilder` 额外窗是 `OHOSWindowKind::SubWindow`(主 WindowStage 的子窗),随主窗一起销毁,不受影响;移动端形态本身拒绝额外 UIAbility 窗口;独立窗自己点 ✕ 走 `WindowManager.terminateAbilityWindow(wid, true)`,行为正常。
+
+### 机制
+
+1. 主窗 ✕ → `windowWillClose`(WindowManager.ets `registerEntryCloseListener`)→ `requestWindowClose` → `WindowPlugin.invokeCloseRequested` → Rust `dispatch_window_close_requested` → `ohos_dispatch_close_ohos` → `ohos_main_window_close_gate` → `ExitRequested` → `ohos_exit_gate_decision`(未 prevent 即 `TeardownAndExit`)→ `ControlFlow::Exit` → tao `app.terminate(&env, 0)` → AppControlPlugin `terminate` 分支 `setTimeout(() => ctx.terminateSelf(), 0)`。
+2. 主 `NativeAbility.onDestroy` 无条件 `beginClosing(sessionId)` → `notifyBridgeLifecycle ability-destroy` → `releaseModuleBridges`(含 `ProcessInitializer.forgetLifecycle`)→ `dispose(sessionId)`。全程不检查 `AbilityStageRegistry.getStageIds()` 里是否还有 id > 0 的独立 Ability stage,也不终止它们。
+3. 其他 `WindowAbility` 实例仍活着,但 `BridgeHostRegistry` 的会话与模块归属已清,页面白屏;`ProcessInitializer.initialized` 永不重置,后续 `startAbility` 走 stale 分支自终止。
+4. `terminateSelf` 只终结调用方(主 Ability);`NativeWindowAbility` 不跑插件生命周期,也没有任何"主窗退出时收编独立窗"的代码。
+
+### 后果
+
+1. 独立窗口白屏残留、不可操作,直到系统回收(实测 ~11 分钟)。
+2. 用户看到"关了一半"的应用:主窗没了,独立窗还挂在任务栏/桌面。
+3. 若后续重新拉起同包名(冷启动),`ProcessInitializer.initialized` 已为 true,旧进程里的残留实例与新建窗口的 `pendingAbilityWindows` 归属可能错位(独立窗创建超时/回滚)。
+
+### 平台限制(为什么不能做"主窗关而应用活")
+
+1. **主窗 id 0 不可由应用销毁**:`WindowPlugin.ets` `destroy-window` 对 `windowId === 0` 直接 throw `Cannot destroy the main Ability window (id 0)`;menu.ets 注释"WindowStage 会失效"。
+2. **UIAbility 类窗口没有窗口级隐藏 API**:tao `window.rs` `set_visible(false)` 对 UIAbility 窗只打日志不生效(注释明言 covers id-0 bootstrap main window and spawned instances)。
+3. **`hideAbility()` 在 PC/2in1 被拒**:`The StartOptions check failed`(manual_tests.md §MenuBar Predefined Hide,2026-11-05 口径 SKIP PC/2in1)。
+4. **让系统自己关主窗 = 进程直死**:主窗不注册处理器时系统走 ClearSession 强杀,零 ExitRequested、Exit Confirm 弹窗不出现(manual_tests.md 2026-12-15 修订)。系统快捷键/任务栏关窗走 `NativeAbility.onPrepareToTerminate` → `requestWindowClose(0)` → 同一道门。
+
+### 修复方案 A(已实施 2026-12-23,只改 openharmony-ability)
+
+1. `WindowManager.ets` 新增幂等 `terminateIndependentAbilityWindows(): Promise<void>`:
+   - 先 `this.creator.releaseWindowIntakeRange(1, 2147483647)` 取消在途/延迟的独立窗创建(窗口 id 为 int32,`1..2147483647` 即全部独立窗);
+   - 遍历 `this.stages.getStageIds().filter(id => id > 0)` 逐个 `terminateAbilityWindow(wid, true)`(`Promise.allSettled` + 单窗 catch/log,整体 1500 ms 超时兜底,超时打 warn 不阻塞退出);
+   - `terminatingAbilityWindows: Set<number>` 记录正在收编的窗口,`isWindowDestroying(wid)` 对其返回 true,避免 `NativeWindowAbility.onWindowStageDestroy` 在 `terminateSelf` 触发时再 `notifyWindowCloseRequested` 重入派发;`clearWindowState` 时清掉该记录,失败时也从集合移除以便重试;
+   - 缓存 in-flight promise(`terminatingAbilityWindowsPromise`),并发调用共享同一次收编;完成后清空。
+2. `AppControlPlugin.ets` `terminate` 分支 `setTimeout` 内改 async:先 `WindowManager.tryGetInstance()` 存在则 `await terminateIndependentAbilityWindows()`(try/catch 只 warn),再 `await ctx.terminateSelf()`(失败按 `BusinessError` code/message 记 error);`WindowManager` 从 `"@ohos-rs/ability"` 导入(menu/files/window 插件同款)。同步响应 `BridgeAcknowledgement(true)` 不变。
+3. `NativeAbility.onDestroy` 的 `ability-destroy` 异步 op 内、`destroyWindowStageIfActive()` 之后、`notifyBridgeLifecycle`/`dispose(sessionId)` 之前再 `await WindowManager.tryGetInstance()?.terminateIndependentAbilityWindows()` 兜底(覆盖不经 AppControlPlugin 的系统侧销毁)。
+4. 文档:openharmony-ability 根 `CHANGELOG.md`、`native_ability/CHANGELOG.md`、`plugins/app-control/CHANGELOG.md` 均已补 Unreleased 条目;`tauri/doc/manual_tests.md` 新增手动用例(见下)。
+
+**本机静态验证**:三文件 `oxk lint` 仅存量 warning、`oxk format` 通过;`demo` `hvigorw assembleHap`(debug)`CompileArkTS` 通过(先 `ohpm-rs install --all` 在 `demo` 目录把 `@ohos-rs/ability*` 链到 workspace 源目录,编译日志路径即 `native_ability/` 与 `plugins/app-control/` 源文件,零编译错误;后续 `SignHap` 因 demo `build-profile.json5` 签名配置指向不存在的 macOS 路径而失败,与本次改动无关;构建产生的 `BuildProfile.ets`/lockfile churn 已还原)。
+
+**真机验证(2026-12-23,2in1 桌面,`manual_tests.md` §37.5 三条用例全过)**:
+1. T1 Exit Confirm 取消:主窗 ✕ → 弹「确认退出?」→ 点 No(`dialog result: No`、`[wry] main window close cancelled by ExitRequested veto`)→ 两 Ability(EntryAbility + WindowAbility)与两窗均存活,实例窗计数器 0→1 可交互,无窗被提前关闭。
+2. T1 主窗存活时关独立窗:点实例窗标题栏 ✕ → 仅 WindowAbility mission 消失,主窗与进程存活;主窗点按钮正常执行(`getCurrentWindow() → label="main"`),页面无重载(无 Page Begin 日志、滚动位置与控制台内容不变)。
+3. T0 主窗 ✕ 收编:主窗 ✕ → 确认 → hilog 依次 `AppControl: terminateSelf requested` → `WindowManager: Terminating 1 independent UIAbility window(s)` → `Removing window 2 from all maps` → `UIAbility stage unregistered: id=2`(独立窗)→ `id=0`(主窗)→ 约 70ms 后 `process died, bundleName: com.tauri.api`;`ps -ef` 无残留进程、`aa dump` 无 mission、桌面无白屏残留窗;`aa start` 冷启动正常。
+
+### 验证清单(方案 A 实施后)
+
+- 主窗 + 1–2 个独立 UIAbility 窗,主窗 ✕ → 确认 → 全部窗口同时关闭、进程退出,无白屏残留。
+- Exit Confirm 取消时:全部窗口完好、独立窗仍可操作。
+- 主窗开着时关独立窗:只关该窗,主窗与其余窗口不受影响。
+- 主窗 + SubWindow 额外窗:照旧随主窗关闭。
+- 退出瞬间恰有独立窗创建在途:不复活、不超时报错。
+- 系统快捷键/任务栏关主窗(onPrepareToTerminate 路径):与 ✕ 同效。
+- 独立窗关闭仍走 `terminateAbilityWindow` 原路径,不触发 `terminateIndependentAbilityWindows`。
+
+### 修复方案 B(已实施 2026-12-24,分支 `multi-uiability-session-keepalive`)
+
+**语义**:保持"一个 UIAbility 被关闭后,其他 UIAbility 实例继续存活"——主 Ability 销毁时若同进程仍有存活的独立 UIAbility 窗口,桥接会话**交接**给存活窗口继续存活(主窗关、应用活、页面不白屏);最后一个 UIAbility 窗口关闭时才做最终 teardown 并退出应用。显式退出(`app.exit()` / 退出确认)仍终止全部 UIAbility 实例。与方案 A 的关系:方案 A 的 `terminateIndependentAbilityWindows` 思路扩展为 `terminateAllAbilityWindows`,仅在显式退出与最后窗口退出链使用;`NativeAbility.onDestroy` 普通主窗关闭不再扫尾,改为交接。设计全文见 `openspec/changes/multi-uiability-session-keepalive/design.md`。
+
+**openharmony-ability(ArkTS)**:
+- 动态主指针:`AbilityStageRegistry` 维护 `primaryWindowId`,主 stage(id 0)销毁时把主指针提升到存活已绑定独立 stage;`WindowManager`/`BridgeSessionHost`/`BridgeHostRegistry` 的 primary 访问器与 `rebindPrimary` 随提升更新。
+- 主 Ability `onDestroy` 分流:同进程还有存活独立 UIAbility 窗口 → `handoffSession`(不 `beginClosing`/不 `dispose`/不 `disposeAllRenders`/不清理共享 `bridgeSessionId`);无存活窗口 → 最终 teardown。
+- 主指针提升传播:`NativeWindowAbility.onWindowStageDestroy` → `WindowManager.unregisterUIAbilityStage` 返回新 primary → `SessionTeardown.propagatePrimaryPromotion`(`rebindPrimary` + `ProcessInitializer.rebindPrimaryContext` + `notifyPrimaryStagePromoted`),Rust 侧 `PluginLifecycleEvent::PrimaryStagePromoted` 通知各插件重绑。
+- 最终 teardown:`SessionTeardown.maybeFinalize()` 在最后一个 UIAbility stage 注销后触发,幂等(`finalizing`/`finalized` 集合);`onAbilityDestroy`/桥 `ability-destroy`/`disposeBridge`/`forgetLifecycle`/`dispose(sessionId)` 仅在此发生。
+- 关单窗:`AppControlPlugin` 新增 `close-ability` action(可显式指定 `windowId` 或 `primary`;stage 0 已不存在时不再回退到已提升的 primary);`WindowManager.closeAbility(targetWindowId?)` 只关闭目标 Ability,不连带其他实例。
+- 重启恢复(D10):`NativeAbility.onCreate` 检测到同模块已有活跃会话且仍有存活独立窗口 → 不再新建/覆盖会话,`recoverExistingSession` 恢复存活主窗口并 `terminateSelf` 退出本次重复启动。
+- 插件动态 primary(D11):menu/statusbar/tray/muda/webview/files/notification 等按需改用 primary 上下文与动态 `windowStage`/`window`,statusbar 重绑时校验所有权。
+
+**openharmony-ability(Rust 桥接)**:`crates/ability` + `crates/derive` 新增主 stage 提升通路:`PluginLifecycleEvent::PrimaryStagePromoted`、N-API 回调 `on_primary_stage_promoted`(同时为新 primary 窗口启动物理鼠标观察 `observe_window_mouse`)、注册表就绪判定把提升视为 `WindowStageCreated` + `UiContextReady` 且不重置会话/插件激活状态;另加 `dispose_window_render`(按窗口释放渲染根)。「主 stage 销毁不再无条件关闭 runtime、不派发 `AbilityDestroyed`;`with_active_bridge_session`/`with_main_thread_bridge` 在交接期间保持可用;`release_bridge_session` 仅在最终 teardown/退出时执行」由 ArkTS `NativeAbility.onDestroy` 门控实现:有存活独立 UIAbility 窗口时走 `handoffSession`,不调 `notifyBridgeLifecycle ability-destroy`/`notifyRuntimesDestroy`/`BridgeHostRegistry.dispose`;只有无存活窗口的最终 teardown 才调这三者(`crates/ability` 本 PR 未改会话生命周期行为,`session.rs` 无改动)。
+
+**tauri-runtime-wry**:关窗决策抽为纯函数 `ohos_close_action` → `OhosCloseAction { ExitGate, CloseAbilityOnly, DestroyWindow }`:主窗口关闭且存在其他存活 UIAbility 窗口 → `CloseAbilityOnly`(经 `close-ability` 只关主 Ability,不退出、不设 `exit_state`);最后一个窗口关闭 → `ExitGate`(接既有退出链);退出进行中只对主窗口/最后窗口改走 `ExitGate`(主窗口并入已在进行中的 teardown),非主窗口且仍有其他存活窗口时仍走 `DestroyWindow`(基线行为,避免未确认的退出探测让关子窗变成整进程退出)。系统 `PrepareToTerminate` 对主 Ability 且存在存活独立窗口时(`ohos_prepare_to_terminate_main_handoff`)不探测 `ExitRequested`、不锁 `exit_state`,交给后续 `CloseRequested` 走 `CloseAbilityOnly` 交接。`close-ability` 在途期间重复到达的 `CloseRequested` 被忽略,以系统销毁回环的 `Destroyed` 确认。
+
+**tao**:`TerminateAttempt { Done, SessionGone, Retry, RetriesExhausted }`——会话已释放(`SessionGone`)时不再锁死 `terminated`、不清进程级 Env,保留 `p.exit`,新 Ability 会话接入后在下一次 MainEvent 完成退出;`Retry` 预算按桥接会话代际(`BridgeRuntime::session_generation`)计数,上限 10 次(`MAX_TERMINATE_RETRIES`),新会话接入即重置预算;某代际预算用尽后返回 `RetriesExhausted`(跳过 `app.terminate`、不锁 `terminated`、不清 Env,保留 `p.exit`),告警一次,后续新会话代际或会话释放仍可继续走退出链。
+
+**已知限制(方案 B)**:
+- mobile 形态没有独立 UIAbility 窗口路径,行为不变;桌面形态默认 `WebviewWindowBuilder` 额外窗仍为 `SubWindow`(随主窗销毁),只有 `OHOSWindowKind::UIAbility` / `create_ui_ability_window` 建的独立窗口参与会话交接。
+- 平台四条限制不变(主窗 id 0 不可由应用销毁、UIAbility 类窗口无窗口级隐藏 API、`hideAbility` 在 PC/2in1 被拒、系统自己关主窗=进程直死);系统快捷键/任务栏关主窗经 `NativeAbility.onPrepareToTerminate` 拦截后走 `close-ability` 交接。
+- demo 退出确认模式(`set_exit_confirmation(true)`,测试辅助开关)在"确认模式开着且主窗已按方案 B 交接关闭"时没有页面接收 `confirm-exit-requested`,随后关最后一个窗口会被静默否决(窗口保留不退出);仅 demo 测试开关,非框架语义。
+- 已知待改进:`webview-sync` 的 `liveControllersById` 仍按跨模块键值;`SessionTeardown.finalized` 集合与 `nextModuleIndex` 不回收;tao 把 `with_active_bridge_session().is_err()` 的锁中毒等其他错误与 `SessionGone` 合并处理;`restoreWindow` 的 focus 参数当前为 no-op;本分支 tauri 的 `Cargo.toml` 用 path 依赖指向本地 `openharmony-ability`(含 `plugin-app-control` 的 `close_ability`),已注册 `AppControlBridgePlugin`;另一条分发分支 `ohdev-git` 的 git 依赖尚无 `close_ability`,仅该分支待同步方案 B 的桥接改动。
+
+**验证(2026-12-24,2in1 `3QC0124C03000791`)**:
+- 单元测试:openharmony-ability ArkTS LocalUnit 62/62 通过;tauri-runtime-wry host 单测通过(含 `ohos_close_action` 决策表与 `ohos_prepare_to_terminate_main_handoff` 用例);`cargo check -p tauri-runtime-wry --target aarch64-unknown-linux-ohos` 零警告。
+- 设备用例:交接/多窗口/最后窗口退出/显式退出/重复启动恢复/系统终止(B-11)/长时存活(B-12 ≥20min)全部通过;Float 子窗口 + 多 UIAbility 既有用例(M37-01..06)全部通过;全量 RunAll 388 例与基线一致(`376 过/0 失败/12 跳过`)。手动套件(hypium,230 例):全量轮 `199 过/22 失败/9 基建错`;31 条非绿复验全部通过(环境自愈:通知权限、定位授权、系统定位总开关、hilog 级别;判据按 30 分钟兜底口径更新;`test.db` 夹具与目录选择器侧栏判位修正;Quit 退出白屏真缺陷已修——托盘菜单 Quit 时 SCB 对 `com.tauri.api` 发起的 `startAbility` 会在旧主 Ability 退出后于同一进程交付新 EntryAbility,新增进程级退出闩锁 `BridgeHostRegistry.markProcessExiting()` 后新启动直接结束,18:35 包上 3/4 次通过;重启前被平台侧 SCB `AppClientNotifier` 表满 50 条僵尸 pid 阻塞的 3 条 M01-03/M01-09/M14-08 在设备重启后复验全过:M01-03 48.0s、M01-09 21.5s、M14-08 连跑 3 轮 23.6/23.9/23.5s)。设备重启后二轮全量复验:RunAll 仍 `376 过/0 失败/12 跳过`;手动套件 230 例 `229 过/0 失败/1 基建错`(唯一非绿 M36-26 为装饰子窗落 (0,0,1140,760) 被全量轮主窗 rect 盖满采样区的基建错,单例复跑 PASS 22.4s),M15-02 三链全过。详见 `openspec/changes/multi-uiability-session-keepalive/test-plan.md` §4。
+

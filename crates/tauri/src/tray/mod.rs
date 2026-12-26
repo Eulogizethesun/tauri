@@ -421,17 +421,19 @@ impl<R: Runtime> TrayIconBuilder<R> {
 
     // OHOS: tray-icon's own QuickOperation defaults are deliberately neutral
     // (empty title falls back to the app name on the ArkTS side, `None`
-    // module uses the system default). Tauri apps know better — the product
-    // name for the panel title and the `entry` module where the templates
-    // register abilities — so layer those Tauri-specific defaults here unless
-    // the app configured a panel itself.
+    // module uses the ability's own module). Tauri apps know better about the
+    // product name for the panel title, so layer that default here unless the
+    // app configured a panel itself. Leave `module_name` unset: the ArkTS
+    // status-bar plugin resolves it from the running ability's module
+    // (`entry_desktop` on desktop, `entry` on mobile), so hardcoding a module
+    // name breaks one of the form factors.
     #[cfg(target_env = "ohos")]
     let mut inner = self.inner;
     #[cfg(target_env = "ohos")]
     if inner.quick_operation_config().is_none() {
       inner = inner.with_quick_operation(QuickOperationConfig {
         title: app_handle.package_info().name.clone(),
-        module_name: Some("entry".to_string()),
+        module_name: None,
         ..Default::default()
       });
     }

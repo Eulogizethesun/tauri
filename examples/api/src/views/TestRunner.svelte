@@ -115,12 +115,14 @@
   // stable ids — upstream case insertions (e.g. #241's core wave) shift them too.
   // The stronghold batch (2026-09-09) likewise sits before the coverage batch: in-memory operations only
   // (store/procedure chains); snapshot scrypt (~107s per call) belongs to the manual buttons, with numbering stability as above.
-  // The zombie-close batch (openspec ohos-main-window-close-zombie, 2026-11-04) is appended at the
-  // very end of the std batch so every existing case number stays stable (8 cases: the main-window
-  // prevented arm + the sub-window confirmation contract; OHOS-only, skipped elsewhere; the
-  // failure-injection case needs the fault-injection feature and skips on plain autotest builds).
+  // The zombie-close batch (openspec ohos-main-window-close-zombie, 2026-11-04) is prepended to the
+  // std batch (multi-uiability-session-keepalive, Option B): the confirm-mode main-close veto case
+  // needs the main window to be the LAST live UIAbility root, and independent UIAbility windows
+  // spawned by core/window-ops cases now stay alive for the rest of the run (they are closed by
+  // hand at the end). Running zombieCloseTests first keeps that premise deterministic. Case indices
+  // are historical hints, not stable ids.
   const coverageTests = ['true', '1'].includes(String(import.meta.env.VITE_COVERAGE_TESTS)) ? [...driverTests, ...sideReplayTests, ...badInputTests, ...faultInjectionTests, ...windowOpsExtraTests, ...apiGapTests] : [];
-  const allTests = [...coreTests, ...pluginTests, ...dpiTests, ...windowDpiTests, ...imageTests, ...menuTests, ...trayTests, ...ohosAdapterTests, ...ohosInitTests, ...ohosGapTests, ...ohosMobilePluginTests, ...ohosScreenshotTests, ...ohosContinuationTests, ...windowOpsTests, ...riskSupplementTests, ...strongholdTests, ...zombieCloseTests, ...coverageTests];
+  const allTests = [...zombieCloseTests, ...coreTests, ...pluginTests, ...dpiTests, ...windowDpiTests, ...imageTests, ...menuTests, ...trayTests, ...ohosAdapterTests, ...ohosInitTests, ...ohosGapTests, ...ohosMobilePluginTests, ...ohosScreenshotTests, ...ohosContinuationTests, ...windowOpsTests, ...riskSupplementTests, ...strongholdTests, ...coverageTests];
   const webview = getCurrentWebview();
 
   async function runAll() {
@@ -2508,7 +2510,9 @@ initial=${report.initial}, after_open=${report.after_open}, after_close=${report
         title: 'Test Panel',
         height: 250,
         abilityName: 'TestTrayAbility',
-        moduleName: 'entry',
+        // Omit moduleName: the OHOS status-bar plugin resolves the module that
+        // actually declares TestTrayAbility from the running ability
+        // (`entry_desktop` on desktop, `entry` on mobile).
       });
       manualResult = 'QuickOperation enabled.\nLeft-click tray icon → system popup should appear with title "Test Panel" and height 250vp.\nRequires TestTrayAbility registered in module.json5.';
       onMessage(manualResult);
