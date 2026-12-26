@@ -13,7 +13,8 @@ echo "PROJECT_ROOT=$PROJECT_ROOT  OHOS_DEVICE_TYPE=$OHOS_DEVICE_TYPE"
 echo "=== 1/4 rebuild HAR ==="
 cd "$ABILITY_DIR"
 ohrs build --arch arm64 --skip-napi-check 2>&1 | tail -8 || true
-node scripts/pack-aggregate.mjs 2>&1 | tail -6
+bash scripts/pack.sh 2>&1 | tail -4
+tar -czf ability.har package
 ls -la ability.har
 
 echo "=== 2/4 refresh ohpm + @tauri junctions ==="

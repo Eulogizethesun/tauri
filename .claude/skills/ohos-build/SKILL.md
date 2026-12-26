@@ -117,23 +117,23 @@ PR #59 将 app 拆分为 mobile 和 desktop 两个 entry 模块：
 
 ### ⚠️ 必须改真实源，不要改 package/ 镜像
 
-`openharmony-ability/package/` 是 **pack.bat / `scripts/pack-aggregate.mjs` 的产物**，不是源！打包脚本每次运行会：
-1. 删掉整个 `package/` 并重建
-2. 从 `native_ability/` 拷贝核心元数据/ets/resources/module.json5
-3. 从 `plugins/<name>/src/main/ets/` 拷贝全部 20 个插件源到 `package/src/main/ets/plugins/<name>/`，并改写 import 路径（`@ohos-rs/ability` → 相对 `ability_exports`，跨插件 → 兄弟插件 `index`）
+`openharmony-ability/package/` 是 **pack.bat 的产物**，不是源！`pack.bat` 每次运行会：
+1. `rmdir /s /q package\src\main\ets` 删掉整个 package ets 源
+2. 从 `native_ability/src/main/ets/` 重新拷贝
+3. `pack-plugins.ps1` 从 `plugins/<name>/src/main/ets/` 重新拷贝每个插件源，并改写 import 路径（`@ohos-rs/ability` → `../../ability_exports`）
 
 **真实源位置**：
 - 基础能力（ArkHelper/WindowManager/menu.ets/helper/*）：`openharmony-ability/native_ability/src/main/ets/`
-- 桥接插件（WebviewPlugin/StatusbarPlugin/MenuPlugin 等 20 个插件 / 21 个工厂）：`openharmony-ability/plugins/<name>/src/main/ets/<PluginClass>.ets`
+- 桥接插件（WebviewPlugin/StatusbarPlugin/MenuPlugin 等 13 个）：`openharmony-ability/plugins/<name>/src/main/ets/<PluginClass>.ets`
 
-改 package/ 镜像会被下次打包覆盖，改动丢失。改源后必须跑 `npm run pack`（或 pack.bat）才能让改动进 HAR。
+改 package/ 镜像会被下次 pack.bat 覆盖，改动丢失。改源后必须跑 pack.bat 才能让改动进 HAR。
 
 ### 完整流程
 
 ```bash
 cd ${PROJECT_ROOT}/openharmony-ability
 source ${PROJECT_ROOT}/tauri/.claude/skills/ohos-build/scripts/env.sh
-npm run pack          # = node scripts/pack-aggregate.mjs：native_ability + 20 插件 → package/ + ability.har
+./pack.bat            # Windows 批处理：同步 native_ability ETS → package/ + 13 插件聚合 + tar 打 ability.har
 # 验证 HAR 含新代码（HAR 是 tar.gz 不是 zip）：
 #   cp ability.har /tmp/x.tar.gz && cd /tmp && mkdir hc && cd hc && tar -xzf x.tar.gz
 #   grep -c "你的标记" package/src/main/ets/...
@@ -145,13 +145,13 @@ cargo tauri ohos build --device-type desktop --features prod
 
 > 也可用 `run-tests.sh`，其 Step 0 自动检测 openharmony-ability 源码变更并重建 HAR，无需手动 pack。
 
-### pack.bat 执行注意
+### pack.bat 执行注意（Windows 批处理吃字符陷阱）
 
-`pack.bat` 只是调用 `node scripts/pack-aggregate.mjs` 的薄包装，脚本内部已固定工作目录与自包含校验。最稳妥的调用方式是 `npm run pack` / `node scripts/pack-aggregate.mjs`；若必须走批处理（如发布脚本），用 **cmd.exe 显式调用**避免 Windows 批处理吃字符：
+git bash / PowerShell 直接跑 `pack.bat` 会**吃掉前 2 字符**（`set`/`del`/`xcopy` 等行静默 no-op），导致 package 同步不完整但 pack.bat exit=0 假成功。必须用 **cmd.exe 显式调用**：
 ```bash
 cmd.exe //c "D:\\xuqiu\\tauri-3.0\\openharmony-ability\\pack.bat"
 ```
-跑完后验证 HAR 内含新代码标记。
+跑完后手动校验 package 镜像 diff 是否与源一致，或验证 HAR 内含新代码标记。
 
 ## 模板修改后的完整生效流程
 
@@ -170,7 +170,7 @@ cmd.exe /c "rmdir /s /q ${PROJECT_ROOT}\\tauri\\examples\\api\\src-tauri\\gen\\o
 # 4. 重建 HAR（仅当改了 openharmony-ability 的 ArkTS 源码；改 Rust 源码跳过此步）
 cd ${PROJECT_ROOT}/openharmony-ability
 source ${PROJECT_ROOT}/tauri/.claude/skills/ohos-build/scripts/env.sh
-./pack.bat            # Windows 批处理：同步 native_ability ETS + 20 插件 → package/ + tar 打 ability.har（或 npm run pack）
+./pack.bat            # Windows 批处理：同步 native_ability ETS → package/ + tar 打 ability.har
 # 5. 构建 HAP —— cargo tauri 内部会自动跑 ohpm install 同步依赖，严禁手动 ohpm
 cd ${PROJECT_ROOT}/tauri/examples/api/src-tauri
 cargo tauri ohos build --device-type desktop --features prod

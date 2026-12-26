@@ -54,42 +54,64 @@ echo "Device: ${DEVICE_SN:-auto-detect}"
 echo "Device Type: ${OHOS_DEVICE_TYPE:-desktop}"
 echo ""
 
-# Step 0: Rebuild the aggregate openharmony-ability HAR if sources changed.
-# `scripts/pack-aggregate.mjs` (invoked by `pnpm run pack` / `pack.bat`) stages
-# native_ability + all 20 plugins into `package/` and tars the single
-# `ability.har` consumed by the tauri CLI.
+# Step 0: Rebuild openharmony-ability HARs if sources changed
+# openharmony-ability #145 split the aggregate `ability.har` into per-plugin
+# HARs under `dist/` (produced by `pnpm run pack`); the core artifact is the
+# `ohos-rs-ability-<version>.har` that is not a `-plugin-` package.
 ABILITY_ROOT="$PROJECT_ROOT/../openharmony-ability"
-ABILITY_HAR="$ABILITY_ROOT/ability.har"
+# Select the newest packed core HAR by version, mirroring the CLI's
+# `core_har_in` (`has_packed_har_version` rejects the `<version>` placeholder
+# and an empty version; `sort_by_har_version` orders by semver, not mtime).
+# GNU `sort -V` alone ranks `1.0.0.har` below `1.0.0-beta.2.har`, so the script
+# sorts by zero-padded core numbers plus a prerelease key where a release is
+# represented by the `zzrelease` sentinel (ranks after `beta.N`/`rc.N`/etc.).
+# This is exact for the `x.y.z` / `x.y.z-beta.N` shapes `pnpm run pack`
+# produces; mixed or unusual prerelease identifiers (`alpha.beta`, build
+# metadata) are not given full semver precedence because this value only feeds
+# the freshness check below. There is no un-versioned fallback: `pnpm run pack`
+# never produces `dist/ohos-rs-ability.har` and the CLI rejects it.
+ABILITY_HAR="$(ls "$ABILITY_ROOT"/dist/ohos-rs-ability-*.har 2>/dev/null | grep -v -- '-plugin-' | grep -v '<' | grep -Ev '/ohos-rs-ability-\.har$' | awk '{
+    name = $0
+    sub(/^.*ohos-rs-ability-/, "", name)
+    sub(/\.har$/, "", name)
+    core = name
+    pre = ""
+    dash = index(name, "-")
+    if (dash > 0) {
+        core = substr(name, 1, dash - 1)
+        pre = substr(name, dash + 1)
+    }
+    split(core, nums, ".")
+    printf "%010d%010d%010d\t%s\t%s\n", nums[1], nums[2], nums[3], (pre == "" ? "zzrelease" : pre), $0
+  }' | sort -t "$(printf '\t')" -k1,1 -k2,2V | tail -1 | cut -f3 || true)"
 
 if [ -d "$ABILITY_ROOT" ]; then
     ABILITY_CHANGED=false
     if [ ! -f "$ABILITY_HAR" ]; then
         ABILITY_CHANGED=true
     else
-        # Check if any source file is newer than the packed HAR.
+        # Check if any source file is newer than the packed core HAR.
         # `-print -quit` stops find at the first match itself (no `| head -1`,
         # whose SIGPIPE would trip `pipefail`); `|| true` keeps a missing
         # source directory (find exits non-zero) from aborting the script.
-        NEWER=$(find "$ABILITY_ROOT/native_ability/src" "$ABILITY_ROOT/native_ability/oh-package.json5" \
-            "$ABILITY_ROOT/crates" "$ABILITY_ROOT/plugins" "$ABILITY_ROOT/scripts/pack-aggregate.mjs" \
-            -newer "$ABILITY_HAR" -type f -print -quit 2>/dev/null || true)
+        NEWER=$(find "$ABILITY_ROOT/native_ability/src" "$ABILITY_ROOT/crates" "$ABILITY_ROOT/plugins" -newer "$ABILITY_HAR" -type f -print -quit 2>/dev/null || true)
         if [ -n "$NEWER" ]; then
             ABILITY_CHANGED=true
         fi
     fi
 
     if [ "$ABILITY_CHANGED" = true ]; then
-        echo ">>> Step 0: Rebuilding openharmony-ability HAR (pnpm run pack)..."
+        echo ">>> Step 0: Rebuilding openharmony-ability HARs (pnpm run pack)..."
         pushd "$ABILITY_ROOT" > /dev/null
         if ! pnpm run pack 2>&1 | tail -5; then
             popd > /dev/null
-            echo "ERROR: pnpm run pack failed in $ABILITY_ROOT — refusing to continue with stale HAR." >&2
+            echo "ERROR: pnpm run pack failed in $ABILITY_ROOT — refusing to continue with stale HARs." >&2
             exit 1
         fi
         popd > /dev/null
-        echo "    HAR rebuilt; cargo tauri ohos build (Step 2) syncs it — no manual ohpm install."
+        echo "    HARs rebuilt; cargo tauri ohos build (Step 2) syncs them — no manual ohpm install."
     else
-        echo ">>> Step 0: openharmony-ability HAR is up-to-date, skipping."
+        echo ">>> Step 0: openharmony-ability HARs are up-to-date, skipping."
     fi
 fi
 

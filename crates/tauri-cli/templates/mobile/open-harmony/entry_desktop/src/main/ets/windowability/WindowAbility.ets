@@ -19,6 +19,6 @@
 //      ability's name (`WindowAbility`);
 //   3. the build targets a desktop form (2in1/tablet) — mobile-form builds
 //      reject additional UIAbility windows in tao.
-import { NativeWindowAbility } from '@ylong-rs/ohrs-ability'
+import { NativeWindowAbility } from '@ohos-rs/ability'
 
 export default class WindowAbility extends NativeWindowAbility {}

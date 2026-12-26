@@ -34,9 +34,9 @@ Rust (openharmony-ability)
        (gen 不重生成时手改可持久,但 re-init 会覆盖 → 改模板为准)
 ```
 
-**当前 20 插件**:accessibility / account / app-control / audio / autostart / clipboard / deep-link / fault-injection / files / menu / navigation / notification / permission / resource / statusbar / system-state / updater / url / webview / window(`scripts/pack-aggregate.mjs` 的 `PLUGINS` 列表)。
+**当前 15 插件**:app-control / account / autostart / clipboard / deep-link / files / global-shortcut / menu / permission / resource / statusbar / updater / url / webview / window(pack-plugins.ps1 `$plugins` 列表)。
 
-**核心特权 vs 通用插件**:20 插件均与 `crates/plugin-*` 门面 crate 1:1 配对(webview 含同步变体共 21 个工厂)。
+**核心特权 vs 通用插件**:15 插件中 **13 个**建 `plugin-*` facade crate,**2 个**(account/updater)按核心特权定性内联 ability crate,经 `HuaweiAccount::new(&OpenHarmonyApp) -> Result<Self>` / `app.updater() -> Result<Updater>` 消费。account(非 default)与 updater(default 中)由 feature cfg 门控。
 
 ## 场景 A:新增一个桥接能力(标准步骤)
 
@@ -44,7 +44,7 @@ Rust (openharmony-ability)
    - `plugins/<name>/oh-package.json5`(name=`@ohos-rs/ability-plugin-<name>`,deps `@ohos-rs/ability: file:../../native_ability`)
    - `src/main/ets/<Name>Plugin.ets`:继承 `AsyncPluginBase`,`id = "ohos.<name>"`,`requires = ["ability"]`,`invokeAsync` 按 action 分发
    - `index.ets` / `build-profile.json5` / `src/main/module.json5`(module=`plugin_<name>`)
-2. **`scripts/pack-aggregate.mjs`**:`PLUGINS` 数组追加一行(插件目录 + 工厂类名),脚本会对未登记的 `plugins/<name>/src/main/ets` 报错
+2. **pack-plugins.ps1**:`$plugins` 数组追加一行 + 计数注释同步(如 15→16)
 3. **Rust 侧**:
    - 通用能力:新建 `crates/plugin-<name>/`,参照 `plugin-clipboard`(BridgePlugin impl + `#[napi(object)]` Req/Resp struct + `impl_bridge_napi_type!` + `call_async`)
    - 核心特权:内联 `crates/ability/src/<name>.rs`,破坏性 API `Xxx::new(&OpenHarmonyApp) -> Result<Self>` 持 BridgeRuntime
@@ -102,9 +102,9 @@ openharmony-ability = { path = "../../../openharmony-ability/crates/ability", fe
 
 
 ```bash
-# 1. 重建 HAR（npm run pack = node scripts/pack-aggregate.mjs；走批处理时经 cmd.exe 显式调用）
+# 1. 重建 HAR(pack.bat 必须经 cmd.exe 显式调用,git bash/PowerShell 直接跑会吃字符静默失败)
 cd /d/xuqiu/tauri-3.0/openharmony-ability
-node scripts/pack-aggregate.mjs
+cmd.exe //c "D:\\xuqiu\\tauri-3.0\\openharmony-ability\\pack.bat"
 # 验证镜像含新代码:
 ls package/src/main/ets/plugins/<name>/   # 应有 <Name>Plugin.ets
 grep -rc "ohos.<name>" package/ | head -3
