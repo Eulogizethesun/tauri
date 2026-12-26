@@ -6,7 +6,7 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "@ylong-rs/ohrs-ability": "1.0.0-beta.4",
+    "@ylong-rs/ohrs-ability": "1.0.0-beta.5",
     "@tauri/app": "file:../tauri"
   }
 }
