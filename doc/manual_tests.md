@@ -877,7 +877,7 @@
 
 > **背景**: multi-uiability-windows 专项（openspec）Phase 1-6 落地后的系统级多实例场景手动复验。§36.6 两按钮是**创建入口**（Create UIAbility Instance Window / Create Transparent UIAbility），本节用例以其产出的实例窗为前置，覆盖自动套件无法触达的系统交互面（标题栏最小化/任务卡片/tray/桌面图标）。全部场景 2026-09-16 前已在 6.5/5.4/6.3 专项真机验证，本节为用户可独立复验的入口与判据。
 >
-> **测试顺序建议**: 先点 "Create UIAbility Instance Window"（36.6）建立双窗态 → 依次执行 37.1-37.6 → 收尾用实例窗标题栏 ✕ 关闭全部实例窗（主窗存活为最后判据）。若中途状态混乱，`aa force-stop` 后裸重启恢复单窗净态。
+> **测试顺序建议**: 先点 "Create UIAbility Instance Window"（36.6）建立双窗态 → 依次执行 37.1-37.6 → 收尾用实例窗标题栏 ✕ 关闭全部实例窗（主窗存活为最后判据）。若中途状态混乱，`aa force-stop` 后裸重启恢复单窗净态。主窗先关时独立实例的会话交接与收编语义见 37.5。
 
 ### 37.1 每窗最小化与恢复（E2）
 
@@ -904,6 +904,21 @@
 | 一级场景 | 二级场景 | 三级场景 | 用例名称 | 用例级别 | 预置条件 | 测试步骤 | 预期结果 | 备注 |
 |---------|---------|---------|---------|---------|---------|---------|---------|------|
 | ohos | multi-uiability | 级联销毁 | Float 挂主实例 — 实例销毁不连坐 | **T1** | 已 Create Decorated Window（36.3）+ 1 个实例窗 | 1. 关闭实例窗（其系统标题栏 ✕）2. 观察 Float 子窗与主窗 | ① Float 子窗存活（挂主实例 stage，不随实例销毁）② 主窗存活 ③ 实例窗走 Destroyed 干净销毁 | B3 零代码实验定案（6.3）：Float 恒挂 primary stage；per-instance Float=feasible-but-not-implemented（实验证实非 primary stage 可建 Float 且 child 级联销毁，生产维持挂 primary 避免连坐） |
+
+### 37.5 主窗关闭 — 会话交接与收编（问题九修复验证）
+
+> **背景**: 修复主窗关闭后同进程独立 WindowAbility 实例白屏、进程残留 ~11 分钟（`tauri/doc/OHOS窗口遗留问题.md` 问题九）。两阶段演进：**方案 A**（2026-12-23）应用退出前由 `WindowManager.terminateIndependentAbilityWindows()` 收编同进程独立 UIAbility 窗口（`AppControlPlugin` `terminate` 分支 + `NativeAbility.onDestroy` 两处挂钩）；**方案 B**（2026-12-24，多 UIAbility 会话保活）主 Ability 销毁时若同进程仍有存活独立 UIAbility 窗口，桥接会话**交接**给存活窗口继续存活（主窗关、应用活、页面不白屏），最后一个 UIAbility 窗口关闭才最终 teardown 并退出；显式退出（`app.exit()` / 退出确认）仍收编全部实例。下表前三例为方案 A 验证记录（2026-12-23），后两例为方案 B 交接语义（2026-12-24，设计见 `openspec/changes/multi-uiability-session-keepalive/`）。
+
+| 一级场景 | 二级场景 | 三级场景 | 用例名称 | 用例级别 | 预置条件 | 测试步骤 | 预期结果 | 备注 |
+|---------|---------|---------|---------|---------|---------|---------|---------|------|
+| ohos | multi-uiability | 主窗关闭 | 主窗 ✕ — 独立实例一并关闭、进程退出（方案 A 记录） | **T0** | 主窗 + 1 个实例窗均可见（36.6 创建） | 1. 记录两窗状态 2. 点击**主窗**系统标题栏 ✕ 3. 确认退出（若 Exit Confirm 弹窗出现）4. 观察实例窗与任务栏/进程（`ps -ef`） | ① 实例窗与主窗同时关闭，无白屏残留窗 ② 进程退出（`ps -ef` 无该包名进程；不残留 ~11 分钟）③ 重新冷启动正常 | 问题九方案 A 验证行（旧行为：实例窗白屏残留 + 进程保活 ~11 分钟）。方案 B 落地后主窗 ✕ 改为会话交接（见下两例），本行仅作显式退出/方案 A 历史判据 |
+| ohos | multi-uiability | 主窗关闭 | Exit Confirm 取消 — 全部窗口保持 | **T1** | 主窗 + 实例窗均可见；退出确认启用（§Exit Confirm） | 1. 点击主窗 ✕ 2. 在退出确认弹窗点取消 3. 操作实例窗（点计数器按钮） | ① 主窗与实例窗均保持可见 ② 实例窗仍可交互（计数器递增）③ 无窗被提前关闭 | 收编只在确认退出后执行；取消路径零副作用 |
+| ohos | multi-uiability | 主窗关闭 | 主窗存活时关独立窗 — 不连坐 | **T1** | 主窗 + 1 个实例窗均可见 | 1. 点击实例窗系统标题栏 ✕ 2. 观察主窗 3. 在主窗内操作 | ① 仅实例窗关闭，主窗存活且可交互 ② 主窗内容无重载 | 独立窗自关仍走 `terminateAbilityWindow(wid, true)` 原路径，不触发收编/交接逻辑 |
+| ohos | multi-uiability | 主窗关闭 | 主窗 ✕ — 会话交接，独立窗存活可交互（方案 B） | **T0** | 主窗 + 1 个实例窗均可见（36.6 创建） | 1. 记录两窗状态 2. 点击**主窗**系统标题栏 ✕ 3. 观察实例窗与进程（`ps -ef`） | ① 主窗关闭 ② 实例窗不白屏、可点击/输入/拖动（页面保持原状）③ 进程存活（`ps -ef` 可见） | 方案 B 交接（handoff）；设备用例 B-1，2026-12-24 真机通过 |
+| ohos | multi-uiability | 主窗关闭 | 最后独立窗 ✕ — 退出链、进程退出（方案 B） | **T0** | 上例交接后仅剩实例窗 | 1. 点击实例窗系统标题栏 ✕ 2. 观察进程（`ps -ef`）与任务栏 | ① 触发退出链（ExitRequested → Exit）② 进程退出、无残留窗/无白屏残留 ③ 重新冷启动正常 | 方案 B 最后窗口退出；设备用例 B-5，2026-12-24 真机通过 |
+
+> **真机结果（2026-12-23，2in1 桌面，方案 A 三条）**: 三条均通过 —— T1 取消路径两窗存活、实例计数器 0→1；T1 关独立窗仅 WindowAbility mission 消失、主窗按钮正常响应且无重载；T0 主窗 ✕ 确认后 hilog 见 `WindowManager: Terminating 1 independent UIAbility window(s)` → `UIAbility stage unregistered: id=2` → `id=0`，约 70ms 进程退出（`ps -ef` 无残留、无白屏窗），冷启动正常。
+> **真机结果（2026-12-24，2in1 `3QC0124C03000791`，方案 B）**: B-1（主窗交接）/B-5（最后独立窗退出）/显式退出/重复启动恢复/系统终止（B-11）/长时存活（B-12 ≥20min）全部通过；全量 RunAll 与基线一致。详见 `openspec/changes/multi-uiability-session-keepalive/test-plan.md` §4。
 
 ---
 
