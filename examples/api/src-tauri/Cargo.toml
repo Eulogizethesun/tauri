@@ -59,14 +59,23 @@ tauri-plugin-deep-link = { git = "https://github.com/Eulogizethesun/plugins-work
 napi-ohos = { version = "1.1" }
 napi-derive-ohos = { version = "1.1" }
 hilog = "*"
-openharmony-ability = { git = "https://github.com/Eulogizethesun/openharmony-ability", branch = "ohdev-git" }
+# api-22 is the cumulative NDK ladder (api-22 → api-20 → api-19 → api-15 → api-14):
+# all api-15-gated window/geometry/cursor branches stay enabled, and
+# `OH_WindowManager_LockCursor/UnlockCursor` (tao `set_cursor_grab`) is compiled
+# into the ability crate — without it cursor grab returns NotSupported.
+openharmony-ability = { git = "https://github.com/Eulogizethesun/openharmony-ability", branch = "ohdev-git", features = ["api-22"] }
 # OHOS print-job terminal-state events (print-state crossbeam channel → emit "ohos-print-state")
 openharmony-ability-plugin-webview = { git = "https://github.com/Eulogizethesun/openharmony-ability", branch = "ohdev-git" }
+base64 = "0.22"
 # set_ime_position_test facade call (D3.8 direct-await version)
 openharmony-ability-plugin-window = { git = "https://github.com/Eulogizethesun/openharmony-ability", branch = "ohdev-git" }
+# Coverage-build fault injection (openharmony-ability #145 split it out of the
+# core ability crate into its own plugin crate + ArkTS `@ohos-rs/ability-plugin-fault-injection`).
+openharmony-ability-plugin-fault-injection = { git = "https://github.com/Eulogizethesun/openharmony-ability", branch = "ohdev-git", optional = true }
 tauri-plugin-dialog = { git = "https://github.com/Eulogizethesun/plugins-workspace", branch = "ohdev-git" }
 tauri-plugin-single-instance = { git = "https://github.com/Eulogizethesun/plugins-workspace", branch = "ohdev-git" }
-tauri-plugin-global-shortcut = { git = "https://github.com/Eulogizethesun/plugins-workspace", branch = "ohdev-git" }
+# `api-14` links OH_Input_AddHotkeyMonitor (API 14+); the demo targets API 26.
+tauri-plugin-global-shortcut = { git = "https://github.com/Eulogizethesun/plugins-workspace", branch = "ohdev-git", features = ["api-14"] }
 tauri-plugin-deep-link = { git = "https://github.com/Eulogizethesun/plugins-workspace", branch = "ohdev-git" }
 tauri-plugin-store = { git = "https://github.com/Eulogizethesun/plugins-workspace", branch = "ohdev-git" }
 tauri-plugin-sql = { git = "https://github.com/Eulogizethesun/plugins-workspace", branch = "ohdev-git", features = ["sqlite"] }
@@ -96,6 +105,7 @@ tauri-plugin-continuation = { git = "https://github.com/Eulogizethesun/plugins-w
 tauri-plugin-stronghold = { git = "https://github.com/Eulogizethesun/plugins-workspace", branch = "ohdev-git" }
 muda = { git = "https://github.com/Eulogizethesun/muda", branch = "ohdev-git" }
 tray-icon = { git = "https://github.com/Eulogizethesun/tray-icon", branch = "ohdev-git" }
+log = "0.4"
 
 [dependencies.tauri]
 path = "../../../crates/tauri"
@@ -122,4 +132,4 @@ devtools = ["tauri/devtools"]
 cov-dump = []
 # Fault injection commands (OHOS only). Enables invoke('fault_injection_set_rule')
 # and invoke('fault_injection_clear') to inject bridge call failures for coverage.
-fault-injection = ["openharmony-ability/fault-injection"]
+fault-injection = ["dep:openharmony-ability-plugin-fault-injection"]

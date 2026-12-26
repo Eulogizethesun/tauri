@@ -914,6 +914,14 @@ impl<'a, R: Runtime, M: Manager<R>> WindowBuilder<'a, R, M> {
   }
 
   /// Sets the window to be initially focused.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time focus intent is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). Persistent unfocusability requires calling
+  ///   [`Window::set_focusable`] with `false` after creation; the deprecated
+  ///   `focus()` cannot be used as a substitute.
   #[must_use]
   #[deprecated(
     since = "1.2.0",
@@ -925,6 +933,15 @@ impl<'a, R: Runtime, M: Manager<R>> WindowBuilder<'a, R, M> {
   }
 
   /// Whether the window will be initially focused or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Creation-time `focused` is ignored; the window keeps its
+  ///   system-default focusability (keyboard events and input-method binding
+  ///   work). To make the window persistently unfocusable, call
+  ///   [`Window::set_focusable`] with `false` after creation. Note that
+  ///   [`Window::set_focus`] cannot transfer a sub-window's input focus (it
+  ///   only raises the window).
   #[must_use]
   pub fn focused(mut self, focused: bool) -> Self {
     self.window_builder = self.window_builder.focused(focused);
@@ -932,6 +949,11 @@ impl<'a, R: Runtime, M: Manager<R>> WindowBuilder<'a, R, M> {
   }
 
   /// Whether the window will be focusable or not.
+  ///
+  /// ## Platform-specific
+  ///
+  /// - **OHOS:** Not consumed at creation time. Call [`Window::set_focusable`]
+  ///   at runtime for persistent focusability control.
   #[must_use]
   pub fn focusable(mut self, focusable: bool) -> Self {
     self.window_builder = self.window_builder.focusable(focusable);
@@ -1038,6 +1060,22 @@ impl<R: Runtime, M: Manager<R>> WindowBuilder<'_, R, M> {
   pub fn ohos_window_kind(mut self, kind: OHOSWindowKind) -> Self {
     self.window_builder = self.window_builder.ohos_window_kind(kind);
     self
+  }
+}
+
+/// OpenHarmony specific APIs
+#[cfg(target_env = "ohos")]
+impl<R: Runtime> Window<R> {
+  /// Returns the OHOS OS-level window ID (0 for the main UIAbility window,
+  /// >0 for SubWindow sub-windows and subsequent UIAbility instances), or
+  /// `None` when the window no longer resolves to a live OS window.
+  ///
+  /// Since openharmony-ability #145 the window id is pre-allocated by
+  /// `create_os_window` for every non-primary window and carried by the
+  /// runtime dispatcher; there is no label→id registry anymore, so callers
+  /// must hold the window handle rather than look it up by label.
+  pub fn ohos_window_id(&self) -> Option<i64> {
+    self.window.dispatcher.ohos_window_id().ok().flatten()
   }
 }
 
@@ -1976,15 +2014,29 @@ impl<R: Runtime> Window<R> {
   ///
   /// ## Platform-specific
   ///
-  /// - **OpenHarmony:** a `window.close()` call made by the web page itself
-  ///   (JS, delivered through ArkWeb's Web `onWindowExit` event) routes
-  ///   through the same notify-only close chain this API uses: on
-  ///   sub-windows and spawned UIAbility windows (id > 0) it also emits
-  ///   `WindowEvent::CloseRequested` and honors `prevent_close`. On the
-  ///   bootstrap main window (id 0) the page-initiated close is a no-op --
-  ///   the destroy-window bridge refuses id 0, so no close chain is
-  ///   attached there. This API (and the JS `getCurrentWindow().close()`)
-  ///   emits `WindowEvent::CloseRequested` and honors `prevent_close`.
+  /// - **OpenHarmony:** a page navigation to the `close-window.invalid`
+  ///   convention URL is handled by the runtime for sub-windows and spawned
+  ///   UIAbility windows (id > 0): it routes through the same vetoable close
+  ///   chain as this API, emitting `WindowEvent::CloseRequested` and honoring
+  ///   `prevent_close`. On the bootstrap main window (id 0) the page-initiated
+  ///   close is not intercepted. This API (and the JS
+  ///   `getCurrentWindow().close()`) emits `WindowEvent::CloseRequested` and
+  ///   honors `prevent_close`. Once the close is accepted, what happens next
+  ///   depends on the window:
+  ///   - the main UIAbility window (id 0) while another UIAbility window is
+  ///     still alive closes only its own UIAbility: the bridge session stays
+  ///     alive, the surviving windows keep working, and no `ExitRequested` is
+  ///     dispatched (once an exit is already in flight -- an accepted
+  ///     termination probe, the exit gate or `AppHandle::exit` -- the close
+  ///     proceeds with the exit and tears down the surviving windows too);
+  ///   - an independent UIAbility window or a sub-window while another
+  ///     UIAbility window is still alive is destroyed on its own;
+  ///   - the last window (any kind) goes through the exit gate: `ExitRequested`
+  ///     is dispatched (so [`crate::ExitRequestApi::prevent_exit`] can cancel
+  ///     the close), and if the exit is not prevented the window is torn down
+  ///     and the app exits. Closing the main window while only sub-windows of
+  ///     its own UIAbility remain also counts as the last window, because
+  ///     sub-windows do not keep a UIAbility alive on their own.
   pub fn close(&self) -> crate::Result<()> {
     self.window.dispatcher.close().map_err(Into::into)
   }
@@ -1995,14 +2047,22 @@ impl<R: Runtime> Window<R> {
   ///
   /// - **OpenHarmony:** like on desktop, `destroy` skips
   ///   `WindowEvent::CloseRequested` and tears the window down
-  ///   directly. For the main window only the Rust-side lifecycle runs — the
-  ///   OS-level ability window is system-managed and an in-app destroy is
-  ///   rejected by the bridge (only sub-windows are destroyed OS-level).
-  ///   When the last window closes, the app cannot be kept alive: the
-  ///   `ExitRequested` event fires after the system has already committed to
-  ///   destroying the UIAbility window stage, so `prevent_exit` cannot revert
-  ///   it (the cancellable exception is the PC / 2-in-1 pre-close probe — see
-  ///   [`crate::ExitRequestApi::prevent_exit`]); there is no "app keeps
+  ///   directly. Closing the main UIAbility window (id 0) while another
+  ///   UIAbility window is still alive only closes the main UIAbility: the
+  ///   bridge session stays alive and the surviving windows keep working (the
+  ///   OS-level main window is system-managed; an in-app destroy routes
+  ///   through the same close-ability path instead of the bridge
+  ///   destroy-window, and the `Destroyed` event follows once the system
+  ///   confirms the destruction; once an exit is already in flight -- an
+  ///   accepted termination probe, the exit gate or `AppHandle::exit` -- the
+  ///   destroy proceeds with the exit and tears down the surviving windows
+  ///   too). The last window (any kind) goes through the exit gate,
+  ///   which still dispatches `ExitRequested` (so
+  ///   [`crate::ExitRequestApi::prevent_exit`] can cancel the destroy); if not
+  ///   prevented, the window is torn down and the app exits. When the system
+  ///   destroys the last window on its own (bypassing the gate), `ExitRequested`
+  ///   fires after the system has already committed to destroying the UIAbility
+  ///   window stage, so `prevent_exit` cannot revert it; there is no "app keeps
   ///   running with zero windows" form on this platform, and window-level
   ///   `prevent_close` is the equivalent capability.
   pub fn destroy(&self) -> crate::Result<()> {

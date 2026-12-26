@@ -1075,6 +1075,16 @@ fn main() {
   /// - **MacOS / Linux**: Injects a polyfill that zooms in and out with `Ctrl/Cmd + [- = +]` hotkeys or mousewheel events,
   ///   20% in each step, ranging from 20% to 1000%. Requires `core:webview:allow-set-webview-zoom` permission
   ///
+  /// - **OHOS (desktop)**: Injects the same polyfill; zooming goes through `set_webview_zoom` and is
+  ///   effectively 100%–400% (wry clamps ArkWeb's zoom window to `[1.0, 4.0]`). Main-window and
+  ///   sub-window webviews created by the builder pin ArkWeb's own combo zoom off on API 22+
+  ///   (`zoomControlAccess(false)`); below API 22 that attribute is unavailable, so the engine's
+  ///   Ctrl zoom path can stay active alongside the polyfill. When enabled the chords reach the
+  ///   polyfill, and when disabled the ArkUI key intercept consumes the Ctrl zoom chords. On
+  ///   OHOS mobile the shortcuts are unsupported: tauri injects no polyfill and registers no
+  ///   `set_webview_zoom` command there (builder-created webviews still pin the engine combo zoom
+  ///   off on API 22+).
+  ///
   /// - **Android / iOS**: Unsupported.
   #[must_use]
   pub fn zoom_hotkeys_enabled(mut self, enabled: bool) -> Self {

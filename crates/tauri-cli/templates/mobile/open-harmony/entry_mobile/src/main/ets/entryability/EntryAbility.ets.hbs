@@ -41,11 +41,14 @@ export default class EntryAbility extends NativeAbility {
   public mode: 'xcomponent' | 'webview' = 'webview'
   // Stored for handleNotificationAction to dispatch action-click events.
   private pluginManager: PluginManager | null = null;
-  // Process-level guard (multi-UIAbility, single-runtime invariant): the
-  // PluginManager and the STATIC_PLUGINS JS singletons belong to the process —
-  // a spawned UIAbility instance must not re-load them into a second manager,
-  // which would rewire their transport to the spawned instance's context.
-  private static pluginsInitialized: boolean = false;
+  // Per-session init: every EntryAbility session — including an Ability
+  // recreated in the same process, where this ArkTS module runtime and its
+  // N-API Env survive — runs `initTauriPlugins()` / `tauri_init_plugins` from
+  // `onCreate`. That call re-publishes the Rust-side plugin manager,
+  // main-thread Env, runtime OHOS env and run-command TSFN from the
+  // process-level plugin list and binds the fresh `pluginManager` on this
+  // instance; `STATIC_PLUGINS` stays process-level because those plugin
+  // singletons carry no session binding.
   // ArkTS-side BridgePlugin factories. These match the Rust-declared plugin ids in the
   // native module's ApplicationLifecycle.bridgePlugins; BridgeHostRegistry.prepare installs
   // them into every module host for this Ability session. Separate from the Tauri JS-layer
@@ -57,15 +60,25 @@ export default class EntryAbility extends NativeAbility {
   // plugin instances).
   public bridgePlugins = allBridgePlugins
 
-  async onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): Promise<void> {
+  onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     console.info('[Tauri] ===== EntryAbility onCreate =====');
-    await super.onCreate(want, launchParam);
-    console.info('[Tauri] ===== super.onCreate done =====');
-    if (!EntryAbility.pluginsInitialized) {
+    super.onCreate(want, launchParam);
+    // openharmony-ability #145 made NativeAbility.onCreate synchronous: session
+    // initialization (which builds the Rust side and fills its plugin registry)
+    // is queued instead of awaited. Enqueue a no-op behind that work and wait
+    // for the lifecycle queue to settle; otherwise tauri_init_plugins below can
+    // observe an empty registry and every ArkTS mobile plugin is missing at
+    // runtime. (`enqueueLifecycleOperation` returns `queue.settled()`.)
+    void (async (): Promise<void> => {
+      try {
+        await this.enqueueLifecycleOperation('tauri-plugin-init-barrier', async (): Promise<void> => {});
+      } catch (e) {
+        console.warn('[Tauri] lifecycle barrier failed: ' + (e as Error).message);
+      }
+      console.info('[Tauri] ===== super.onCreate done =====');
       await this.initTauriPlugins();
-      EntryAbility.pluginsInitialized = true;
-    }
-    this.handleNotificationAction(want);
+      this.handleNotificationAction(want);
+    })();
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -146,8 +159,20 @@ export default class EntryAbility extends NativeAbility {
         const initPlugins = nativeModule.tauri_init_plugins ?? nativeModule.tauriInitPlugins;
         if (initPlugins != null) {
           console.info('[Tauri] Calling initPlugins');
-          const pluginsJson = initPlugins(pluginManager);
-          const plugins: PluginConfig[] = JSON.parse(pluginsJson) as PluginConfig[];
+          let pluginsJson = initPlugins(pluginManager);
+          let plugins: PluginConfig[] = JSON.parse(pluginsJson) as PluginConfig[];
+
+          // Defensive fallback for the #145 async session lifecycle: the Rust
+          // registry is filled while session initialization runs, so an empty
+          // list with a non-empty static registry means the race was lost.
+          // Poll briefly rather than silently loading zero plugins.
+          let attempts = 0;
+          while (plugins.length === 0 && STATIC_PLUGINS.size > 0 && attempts < 12) {
+            await new Promise<void>((resolve) => setTimeout(() => resolve(), 25));
+            pluginsJson = initPlugins(pluginManager);
+            plugins = JSON.parse(pluginsJson) as PluginConfig[];
+            attempts++;
+          }
 
           console.info('[Tauri] Loading ' + plugins.length + ' plugins');
 
@@ -176,11 +201,21 @@ export default class EntryAbility extends NativeAbility {
     console.info('[Tauri] ===== onWindowStageCreate =====');
     const win = windowStage.getMainWindowSync();
     await win.setWindowLayoutFullScreen(true);
-    await super.onWindowStageCreate(windowStage);
+    super.onWindowStageCreate(windowStage);
+    // openharmony-ability #145 made NativeAbility.onWindowStageCreate
+    // synchronous: the `window-stage-create` work (including
+    // `loadContentByName`) is queued instead of awaited. Enqueue a no-op
+    // behind it and wait for the lifecycle queue to settle so the window
+    // colors applied below are not overwritten by content loading.
+    try {
+      await this.enqueueLifecycleOperation('tauri-window-stage-barrier', async (): Promise<void> => {});
+    } catch (e) {
+      console.warn('[Tauri] window-stage lifecycle barrier failed: ' + (e as Error).message);
+    }
     console.info('[Tauri] ===== super.onWindowStageCreate done =====');
 
-    // Set window background AFTER super.onWindowStageCreate to avoid being
-    // overwritten by loadContentByName, and ONLY when tauri.conf's first
+    // Set window background AFTER the window-stage lifecycle barrier to avoid
+    // being overwritten by loadContentByName, and ONLY when tauri.conf's first
     // `app.windows` background_color is explicitly configured (issue
     // #224/C96) — setWindowBackgroundColor pins the window AND title-bar
     // background, so an unconditional call (even the old hardcoded white)

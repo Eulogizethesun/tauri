@@ -78,6 +78,8 @@ The `PathResolver` OHOS implementation SHALL provide correct paths for all stand
 
 The JS-based hotkey zoom (`zoom-hotkey.js`) SHALL be injected on OHOS desktop (`cfg(desktop)`). The `set_webview_zoom` IPC command SHALL be registered. Programmatic `zoom()` SHALL work via `WebviewController.zoom()`.
 
+> **2026-12-15 注（2026-12-18 补前置条件）**：hotkey 与 flag 语义的完整契约（含 flag=false 禁用、引擎键盘组合缩放在 API 22+ / OHOS desktop 由 `.zoomControlAccess(false)` 关闭；API 15–21 上引擎路径保持开启，存在叠加风险）见 `specs/ohos-webview-flag-zoom-hotkeys/spec.md`，与本条不冲突。
+
 #### Scenario: Hotkey zoom on desktop
 - **WHEN** user presses Ctrl+`=` on OHOS desktop
 - **THEN** the webview SHALL zoom in

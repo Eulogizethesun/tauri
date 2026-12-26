@@ -146,7 +146,7 @@ UT lcov + app .so lcov（插桩 hap 跑 283 用例自动测试）按 per-line ma
 
 ### S2 基线：driver 盲调用套件（2026-08-23）
 
-在 S1 的 283 用例外追加 driver 盲调用套件（209 SAFE + 17 SIDE side-replay，由 `jobs/97f58082/tmp/gen-driver.py` 生成 → `src/lib/tests/driver-generated.ts`），盲调用语义：执行即覆盖，错误被吞但错误分支被点亮；NOT_IMPLEMENTED 正则 → skip。门控 `VITE_AUTOTEST`（仅覆盖率插桩构建包含，普通 demo 构建保持原 283 用例行为）。完整跑通 519 行报告（491✅/3❌/15⏭️；3 失败均已知：#86 剪贴板平台限制、geolocation requestPermissions 挂起专项、dialog 需人工交互）。
+在 S1 的 283 用例外追加 driver 盲调用套件（209 SAFE + 17 SIDE side-replay，由 `jobs/97f58082/tmp/gen-driver.py` 生成 → `src/lib/tests/driver-generated.ts`），盲调用语义：执行即覆盖，错误被吞但错误分支被点亮；NOT_IMPLEMENTED 正则 → skip。门控 `VITE_COVERAGE_TESTS`（`TestRunner.svelte` 仅在该构建变量为 true/1 时追加 driver/side-replay/bad-input/fault-injection 等覆盖率套件，普通 demo 构建保持原 283 用例行为；`VITE_AUTOTEST` 只控制自动开跑，不决定是否注入覆盖率套件）。完整跑通 519 行报告（491✅/3❌/15⏭️；3 失败均已知：#86 剪贴板平台限制、geolocation requestPermissions 挂起专项、dialog 需人工交互）。
 
 | 仓库 | S1 覆盖率 | S2 覆盖率 | Δ |
 |---|---:|---:|---:|

@@ -203,7 +203,7 @@ tauri `set_effects` 的两处公开文档(`Window`、`WebviewWindow`)Platform-sp
 
 ### Requirement: Creation-time visual attributes SHALL be disclosed as not applied
 
-创建期 attrs 中 `visible`、`window_icon`、`preferred_theme` 三项在 OHOS 后端 SHALL 维持不生效现状并落披露:OHOS 侧窗口初始可见性由创建通道与 ArkTS 布局决定(无独立等价 setter 语义)、图标无窗口级 API、主题经既有 onConfigurationUpdate 链运行期生效。facade 文档 SHALL 携带 OHOS 平台专属行;`always_on_top`/`decoration_flags`(播种)与 `fullscreen`/`maximized`/`focused`(补发)已由 pending-ops 机制覆盖,不在披露范围。
+创建期 attrs 中 `visible`、`window_icon`、`preferred_theme` 三项在 OHOS 后端 SHALL 维持不生效现状并落披露:OHOS 侧窗口初始可见性由创建通道与 ArkTS 布局决定(无独立等价 setter 语义)、图标无窗口级 API、主题经既有 onConfigurationUpdate 链运行期生效。facade 文档 SHALL 携带 OHOS 平台专属行;`always_on_top`/`decoration_flags`(播种)与 `fullscreen`/`maximized`(补发)已由 pending-ops 机制覆盖,不在披露范围;`focused` 创建期忽略语义见本 delta ADDED 需求。
 
 #### Scenario: Facade documents unapplied attributes
 
@@ -236,6 +236,51 @@ tauri `set_effects` 的两处公开文档(`Window`、`WebviewWindow`)Platform-sp
 
 - **WHEN** 拦截命中携带 body 的请求(如 POST)
 - **THEN** wry 构造的 Request SHALL 仅携带穿透的 method/headers(body 为空),披露条目说明该平台边界
+
+### Requirement: Creation-time focused intent SHALL be disclosed as ignored on OHOS
+
+OHOS 后端 SHALL 忽略创建期 `focused` 属性:窗口保持系统默认可聚焦(可绑定输入法、接收键盘事件),`focused:false` 不产生持久不可聚焦效果。tauri facade 与 tao `WindowAttributes` 的 focused/focusable 平台文档 SHALL 携带 OHOS 行披露该语义并给出适配说明;创建期请求 `focused:false` 时 SHALL 输出一次带 `[tao-ohos]` 可检索前缀与 window id 的诊断日志。
+
+#### Scenario: Facade documents the ignored creation-time focus
+
+- **WHEN** 阅读 `WebviewWindowBuilder::focused`、`WindowBuilder::focused`(含 deprecated `focus`)与窗口配置 `focus` 的 Platform-specific 段
+- **THEN** 各存在 OHOS 行声明:创建期 `focused` 被忽略、窗口保持可聚焦
+- **AND** 行内指引需要持久不可聚焦的应用在创建后调用运行期 `set_focusable(false)`
+
+#### Scenario: focusable docs point to the runtime API
+
+- **WHEN** 阅读 `focused`/`focusable` 的 facade 文档与配置 `focusable` 字段文档
+- **THEN** OHOS 行声明:`focusable` 创建期不生效(OHOS 未消费该属性),运行期 `set_focusable` 才是可用控制面
+
+#### Scenario: tao attributes carry the same disclosure
+
+- **WHEN** 阅读 tao `WindowAttributes::focused` 与 `WindowAttributes::focusable` 的 Platform-specific 段
+- **THEN** 存在 OHOS 行,语义与 facade 文档一致
+
+#### Scenario: Diagnostic log guides adaptation exactly once
+
+- **WHEN** 应用在 OHOS 以 `focused:false` 创建窗口
+- **THEN** SHALL 输出一条 info 日志,含 window id、该属性被忽略的说明,以及创建后调用 `set_focusable(false)` 的替代指引
+- **AND** 桥未就绪走 pending 补发时日志不重复输出
+
+#### Scenario: Adaptation recipe is reproducible
+
+- **WHEN** 应用需要"创建时不抢焦点"或"持久不可聚焦"
+- **THEN** 披露内容 SHALL 给出两条配方:(a) 删除 `focused(false)`/配置 `focus` 恢复默认 true;(b) 需要持久不可聚焦时创建后调用 `set_focusable(false)`
+- **AND** 披露 `set_focus()` 不能替代子窗输入焦点转移(子窗仅置顶)
+
+### Requirement: 主 Ability 销毁后独立 UIAbility 实例存活的平台边界
+方案 B（`multi-uiability-session-keepalive`）实现「主 UIAbility 关闭后其他独立 UIAbility 实例继续存活」的会话交接。实现 SHALL 遵守以下平台限制：① 主窗口（windowId = 0）不能被应用通过 `destroyWindow` 销毁，主窗口关闭只能通过主 Ability `terminateSelf()`；② UIAbility 类型窗口无窗口级隐藏 API，PC/2in1 上 `hideAbility()` 被拒；③ 绕过关闭拦截器让系统直接关闭主窗口会 ClearSession 直接杀进程；④ 历史实测（问题八/问题九）曾观察到主 Ability 销毁后存活独立 UIAbility 实例约 11 分钟被 AMS 回收；方案 B Phase 0 真机复测（design.md §11.3）存活 ≥20 分钟未被回收，判定 GO（§11.10）。
+
+#### Scenario: 主 Ability 销毁后存活窗口的前台存活
+- **WHEN** 主 Ability 经 `terminateSelf()` 销毁且独立 UIAbility 窗口存活并处于前台/可见
+- **THEN** 真机实验 SHALL 记录存活窗口的可交互性、进程存活时长、AMS 回收触发条件与准确时间
+- **AND** 结论（GO / CONDITIONAL / NO-GO）与证据 SHALL 写入 design.md §11
+
+#### Scenario: 主窗口关闭的可行路径
+- **WHEN** 应用需要关闭主窗口且保留其他独立窗口
+- **THEN** 关闭 SHALL 继续经过 `requestWindowClose` 拦截链并最终由主 Ability `terminateSelf()` 完成
+- **AND** SHALL NOT 调用 `destroyWindow(0)` 或绕过拦截器直接关闭主窗口
 
 ## 平台限制汇总
 | 行 | 功能 | 判定 | 处置 |

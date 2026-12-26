@@ -45,6 +45,12 @@
   if (appWindow.label === 'main') {
     let exitDialogShowing = false
     listen('confirm-exit-requested', async () => {
+      // Automated cases (zombie-close ut_main_window_close_prevented_keeps_accounting)
+      // arm the same confirm mode to exercise the veto path; they set this flag so
+      // the product dialog never lingers on screen after the case — a stray "Yes"
+      // invokes process|exit (explicit exit) and would sweep surviving independent
+      // UIAbility windows that RunAll leaves for manual close.
+      if (window.__TAURI_TEST_EXIT_CONFIRM_SUPPRESS__) return
       if (exitDialogShowing) return
       exitDialogShowing = true
       try {

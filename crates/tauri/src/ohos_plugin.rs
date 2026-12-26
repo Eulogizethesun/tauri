@@ -1,31 +1,31 @@
-use crate::ohos::{PLUGINS_TO_REGISTER, PLUGIN_MANAGER, RUN_COMMAND_QUEUE, RUN_COMMAND_TSFN};
+use crate::ohos::{
+  install_run_command_tsfn, RunCommandTsfn, PLUGINS_TO_REGISTER, PLUGIN_MANAGER,
+  RUN_COMMAND_QUEUE,
+};
 use crate::plugin::mobile::{CHANNELS, PENDING_PLUGIN_CALLS};
 use napi_derive_ohos::napi;
 use napi_ohos::bindgen_prelude::{FnArgs, Function, JsObjectValue, ObjectRef};
 use napi_ohos::Env;
 
-fn create_run_command_tsfn(env: &Env) -> napi_ohos::Result<()> {
+fn create_run_command_tsfn(env: &Env) -> napi_ohos::Result<RunCommandTsfn> {
   let callback: Function<'_, (), ()> =
-    env.create_function_from_closure("run_command_callback", move |_ctx| {
-      let env_rc = crate::ohos::openharmony_ability::get_main_thread_env();
-      if let Some(env_ref) = env_rc.borrow().as_ref() {
-        let manager_guard = PLUGIN_MANAGER.lock().map_err(|e| {
-          napi_ohos::Error::from_reason(format!("PLUGIN_MANAGER lock poisoned: {e}"))
-        })?;
-        if let Some(manager_ref) = manager_guard.as_ref() {
-          let manager_obj = manager_ref.get_value(env_ref)?;
-          let run_command_fn = manager_obj.get_named_property::<Function<
-            '_,
-            FnArgs<(i32, String, String, String)>,
-            (),
-          >>("runCommand")?;
+    env.create_function_from_closure("run_command_callback", move |ctx| {
+      let env = &*ctx.env;
+      let manager_guard = PLUGIN_MANAGER
+        .lock()
+        .map_err(|e| napi_ohos::Error::from_reason(format!("PLUGIN_MANAGER lock poisoned: {e}")))?;
+      if let Some(manager_ref) = manager_guard.as_ref() {
+        let manager_obj = manager_ref.get_value(env)?;
+        let run_command_fn = manager_obj
+          .get_named_property::<Function<'_, FnArgs<(i32, String, String, String)>, ()>>(
+            "runCommand",
+          )?;
 
-          let mut queue = RUN_COMMAND_QUEUE.lock().map_err(|e| {
-            napi_ohos::Error::from_reason(format!("RUN_COMMAND_QUEUE lock poisoned: {e}"))
-          })?;
-          while let Some(args) = queue.pop_front() {
-            run_command_fn.call((args.id, args.plugin_name, args.command, args.payload).into())?;
-          }
+        let mut queue = RUN_COMMAND_QUEUE.lock().map_err(|e| {
+          napi_ohos::Error::from_reason(format!("RUN_COMMAND_QUEUE lock poisoned: {e}"))
+        })?;
+        while let Some(args) = queue.pop_front() {
+          run_command_fn.call((args.id, args.plugin_name, args.command, args.payload).into())?;
         }
       }
       Ok(())
@@ -36,10 +36,8 @@ fn create_run_command_tsfn(env: &Env) -> napi_ohos::Result<()> {
     .callee_handled::<false>()
     .build()?;
 
-  RUN_COMMAND_TSFN.set(tsfn).ok();
-
   log::debug!("[Tauri] run_command TSFN created");
-  Ok(())
+  Ok(tsfn)
 }
 
 #[napi]
@@ -54,12 +52,24 @@ pub fn tauri_init_plugins(env: &Env, manager: ObjectRef) -> napi_ohos::Result<St
     count
   );
 
+  // Build the new TSFN before publishing any session state: if building it
+  // fails, the previous plugin manager, Env records and TSFN stay intact.
+  let tsfn = create_run_command_tsfn(env)?;
+
   PLUGIN_MANAGER
     .lock()
     .unwrap_or_else(|e| e.into_inner())
     .replace(manager);
 
-  create_run_command_tsfn(env)?;
+  crate::ohos::set_main_thread_env(env);
+  #[cfg(feature = "wry")]
+  tauri_runtime_wry::set_ohos_env(env);
+
+  // Replace any TSFN created by an earlier Ability runtime: a fresh runtime
+  // re-runs `tauri_init_plugins` with a new Env and plugin manager, so keeping
+  // the first TSFN would dispatch run-command callbacks into the old Env. The
+  // previous TSFN is retained rather than dropped for the same reason.
+  install_run_command_tsfn(std::sync::Arc::new(tsfn));
 
   let plugins_json = serde_json::to_string(
     &plugins
