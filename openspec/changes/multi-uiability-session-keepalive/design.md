@@ -477,9 +477,13 @@ primary 独立 stage，`AbilityStageRegistry` 需重新选择 primary（D4）。
 **状态**：`windows: HashMap<WindowId, Window>`, `ohos_main_window_registry: HashMap<WindowId,bool>`
 （bool=UIAbility kind）, `ohos_pending_close: HashSet<WindowId>`, `exit_state: (AtomicBool,
 AtomicBool)`（`.0` = 去重锁存，`.1` = 该锁存来自已被接受的 `PrepareToTerminate` 探测、其
-`requestWindowClose(0)` 关闭握手尚未落定；`control_flow`）。探测接受后主窗口的
-`CloseRequested` 若被窗口级 `prevent_close` 否决，撤销两个字段（`ohos_revert_tentative_exit_on_close_veto`），
-之后关主窗口仍按 `CloseAbilityOnly` 处理而不是 `ExitGate`；其余确认/终态写者清 `.1`。
+`requestWindowClose(0)` 关闭握手尚未落定；`control_flow`）。探测接受后仅当**主窗口**
+（`registry_says_main && os_window_id == Some(0)`）的 `CloseRequested` 被窗口级 `prevent_close`
+否决，才撤销两个字段（`ohos_revert_tentative_exit_on_close_veto(exit_state, is_main_window)`），
+之后关主窗口仍按 `CloseAbilityOnly` 处理而不是 `ExitGate`；其他窗口的否决与探测握手无关，不动锁存。
+若握手一直未落定（回环 `CloseRequested` 被在途 close-ability 忽略，或 `requestWindowClose` 返回
+false）而系统确认最后一个窗口已销毁，all-closed 兜底识别 `.0 && .1` 的暂定锁存：清 `.1` 并置
+`ControlFlow::Exit`（探测已派发过 `ExitRequested`，不重复派发）。其余确认/终态写者清 `.1`。
 
 **判定函数**（新纯函数，便于单测）：
 ```
@@ -577,9 +581,12 @@ ohos_close_action(
   fire-and-forget，不能改成 `await`**。改造：`terminate` handler 内发起
   `WindowManager.terminateAllAbilityWindows()`（返回 Promise，内部在 `setTimeout(0)` 执行）并立即
   返回 Ok。
-  - `terminateAllAbilityWindows()`（新方法，`WindowManager.ets`）：枚举 `stages.getStageIds()` 所有
-    存活 stage，逐一 `terminateAbilityWindow(wid, true)`（`Promise.allSettled` + 1500ms 超时兜底）；
-    顺序：先终止除「当前 primary」外的所有 stage，最后对 primary context `terminateSelf()`；
+  - `terminateAllAbilityWindows()`（新方法，`WindowManager.ets`）：枚举 `stages.getLiveStageIds()` 所有
+    存活 stage，顺序逐一 `terminateAbilityWindow(wid, true)`：先终止除「当前 primary」外的所有
+    stage，最后对 primary context `terminateSelf()`；每一步（含 primary）各设 500ms 步超时，
+    超时释放终止占位（`terminatingAbilityWindows`）并继续下一步，外层 1500ms 兜底只保证返回的
+    Promise 落定；循环结束后若仍有存活且已注册的 stage（终止失败、超时或被并发 `closeAbility`
+    占位而跳过），直接 `SessionTeardown.finalize` 当前会话，避免显式退出留下存活会话。
     等价于方案 A 的 `terminateIndependentAbilityWindows()` 但包含 0 号主 stage 与提升后的 primary。
   - **共享防重入守卫**：`terminateAllAbilityWindows` 与 `close-ability` 共用同一个
     `terminatingAbilityWindows: Set<number>`（`WindowManager` 级），加入/跳过规则一致；显式退出

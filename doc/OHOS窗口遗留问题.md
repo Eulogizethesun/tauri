@@ -935,7 +935,7 @@ artcraft 应用(单主窗)前端 `getCurrent().close()`,两轮独立复现、复
 - mobile 形态没有独立 UIAbility 窗口路径,行为不变;桌面形态默认 `WebviewWindowBuilder` 额外窗仍为 `SubWindow`(随主窗销毁),只有 `OHOSWindowKind::UIAbility` / `create_ui_ability_window` 建的独立窗口参与会话交接。
 - 平台四条限制不变(主窗 id 0 不可由应用销毁、UIAbility 类窗口无窗口级隐藏 API、`hideAbility` 在 PC/2in1 被拒、系统自己关主窗=进程直死);系统快捷键/任务栏关主窗经 `NativeAbility.onPrepareToTerminate` 拦截后走 `close-ability` 交接。
 - demo 退出确认模式(`set_exit_confirmation(true)`,测试辅助开关)在"确认模式开着且主窗已按方案 B 交接关闭"时没有页面接收 `confirm-exit-requested`,随后关最后一个窗口会被静默否决(窗口保留不退出);仅 demo 测试开关,非框架语义。
-- 已知待改进:`webview-sync` 的 `liveControllersById` 仍按跨模块键值;statusbar 重绑时未刷新 `lastAddedOpts`;`SessionTeardown.finalized` 集合与 `nextModuleIndex` 不回收;tao 把 `with_active_bridge_session().is_err()` 的锁中毒等其他错误与 `SessionGone` 合并处理;`restoreWindow` 的 focus 参数当前为 no-op;本分支 tauri 的 `Cargo.toml` 用 path 依赖指向本地 `openharmony-ability`(含 `plugin-app-control` 的 `close_ability`),已注册 `AppControlBridgePlugin`;另一条分发分支 `ohdev-git` 的 git 依赖尚无 `close_ability`,仅该分支待同步方案 B 的桥接改动。
+- 已知待改进:`webview-sync` 的 `liveControllersById` 仍按跨模块键值;`SessionTeardown.finalized` 集合与 `nextModuleIndex` 不回收;tao 把 `with_active_bridge_session().is_err()` 的锁中毒等其他错误与 `SessionGone` 合并处理;`restoreWindow` 的 focus 参数当前为 no-op;本分支 tauri 的 `Cargo.toml` 用 path 依赖指向本地 `openharmony-ability`(含 `plugin-app-control` 的 `close_ability`),已注册 `AppControlBridgePlugin`;另一条分发分支 `ohdev-git` 的 git 依赖尚无 `close_ability`,仅该分支待同步方案 B 的桥接改动。
 
 **验证(2026-12-24,2in1 `3QC0124C03000791`)**:
 - 单元测试:openharmony-ability ArkTS LocalUnit 62/62 通过;tauri-runtime-wry host 单测通过(含 `ohos_close_action` 决策表与 `ohos_prepare_to_terminate_main_handoff` 用例);`cargo check -p tauri-runtime-wry --target aarch64-unknown-linux-ohos` 零警告。

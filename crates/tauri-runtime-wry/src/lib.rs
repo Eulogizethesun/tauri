@@ -6274,11 +6274,16 @@ fn ohos_clear_pending_close_for_failures(
 
 /// Reverts the tentative `exit_state` latch when a window-level
 /// `prevent_close` veto cancels the close handshake of an accepted
-/// `PrepareToTerminate` probe. Returns `true` if a tentative latch was
-/// reverted. Kept out of `#[cfg(target_env = "ohos")]` so host builds
-/// type-check and test it; the call site is OHOS-only.
+/// `PrepareToTerminate` probe. Only the main window's veto can cancel that
+/// handshake (the probe's follow-up is `requestWindowClose(0)`); a veto on any
+/// other window is unrelated and leaves the latch untouched. Returns `true` if
+/// a tentative latch was reverted. Kept out of `#[cfg(target_env = "ohos")]`
+/// so host builds type-check and test it; the call site is OHOS-only.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-fn ohos_revert_tentative_exit_on_close_veto(exit_state: &ExitState) -> bool {
+fn ohos_revert_tentative_exit_on_close_veto(exit_state: &ExitState, is_main_window: bool) -> bool {
+  if !is_main_window {
+    return false;
+  }
   if exit_state.1.swap(false, Ordering::SeqCst) {
     exit_state.0.store(false, Ordering::SeqCst);
     true
@@ -6385,13 +6390,24 @@ fn on_close_requested_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wi
   });
   if let Ok(true) = rx.try_recv() {
     // User prevented close: no destroy request, no accounting change.
-    // If this CloseRequested is the handshake of an accepted
-    // PrepareToTerminate probe, the veto cancels that termination: revert the
-    // tentative exit_state latch so later closes route normally (main window
-    // with surviving UIAbility windows -> CloseAbilityOnly, not ExitGate).
-    if ohos_revert_tentative_exit_on_close_veto(&ctx.exit_state) {
+    // Only the main window's CloseRequested is the close handshake of an
+    // accepted PrepareToTerminate probe (the probe's requestWindowClose(0)):
+    // a veto on it cancels that termination, so revert the tentative
+    // exit_state latch and later closes route normally (main window with
+    // surviving UIAbility windows -> CloseAbilityOnly, not ExitGate). A veto
+    // on any other window is unrelated to the probe and leaves the latch alone.
+    let is_main_window = {
+      use tao::platform::ohos::WindowExtOpenHarmony;
+      let windows_ref = ctx.windows.0.borrow();
+      let os_window_id = windows_ref
+        .get(&window_id)
+        .and_then(|w| w.inner.as_ref())
+        .and_then(|w| w.window_id());
+      ohos_registry_is_main(&ctx.ohos_main_window_registry, &window_id) && os_window_id == Some(0)
+    };
+    if ohos_revert_tentative_exit_on_close_veto(&ctx.exit_state, is_main_window) {
       log::info!(
-        "[wry] CloseRequested veto reverted the tentative PrepareToTerminate exit latch"
+        "[wry] CloseRequested veto on the main window reverted the tentative PrepareToTerminate exit latch"
       );
     }
     return;
@@ -6457,6 +6473,16 @@ fn ohos_route_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wind
   ) {
     OhosCloseAction::ExitGate => {
       let Some(label) = label else {
+        // The window is not in the store (already removed by a concurrent
+        // confirmation): nothing to gate, but do not leave in-flight close
+        // markers behind -- drop them so a later close of this window starts
+        // fresh.
+        log::warn!(
+          "[wry] ExitGate close for runtime window {}: window is not in the store -- dropping in-flight close markers and skipping the gate",
+          window_id.as_u32()
+        );
+        let _ = ohos_pending_close_take(&ctx.ohos_pending_close, &window_id);
+        let _ = ohos_close_ability_attempt_remove(&ctx.ohos_close_ability_pending, &window_id);
         return;
       };
       ohos_main_window_close_gate(ctx, window_id, label);
@@ -6470,9 +6496,11 @@ fn ohos_route_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Wind
 /// other live UIAbility windows present, closing the main window terminates
 /// only the main UIAbility (`terminateSelf`) so the surviving windows keep
 /// running on the handed-off bridge session. No ExitRequested, no
-/// exit_state/control_flow change, no Destroyed -- the system
-/// `WindowDestroy(0)` loopback drives the confirmation through
-/// `on_close_requested_ohos` -> `on_window_close_ohos`.
+/// exit_state/control_flow change, no Destroyed here. The system
+/// `WindowDestroy(0)` confirmation arrives as tao's Destroyed event, whose arm
+/// calls `on_window_close_ohos` directly; the loopback CloseRequested that tao
+/// pairs with it is ignored while the close-ability attempt is live (early
+/// return in `on_close_requested_ohos`).
 ///
 /// In-flight guard: registers the window in `ohos_pending_close` (the loopback
 /// marker, same as the destroy-window path) plus a timed attempt entry. A
@@ -6804,28 +6832,42 @@ fn on_window_close_ohos<T: UserEvent>(ctx: OhosCloseCtx<'_, T>, window_id: Windo
   // All-closed exit check (design D6/D8 fallback). Normal last-window closes
   // already decided the exit in the generalized gate; this fires only when the
   // system destroyed the last window without passing the gate, and
-  // `exit_state` dedups it against a gate that already ran. With surviving
-  // windows (main-window close-ability loopback) the predicate is Noop.
+  // `exit_state` dedups it against a gate that already ran. A tentative
+  // `PrepareToTerminate` latch (`.0 && .1`) whose close handshake never
+  // settled confirms the exit here without re-dispatching ExitRequested (the
+  // probe already dispatched it unvetoed). With surviving windows
+  // (main-window close-ability loopback) the predicate is Noop.
   // `exit_state` is only marked when the exit request passes: a vetoed
   // all-closed moment must leave the dedup guard clear for the next trigger.
   let is_empty = windows.0.borrow().is_empty();
-  if ohos_all_closed_exit_predicate(is_empty, exit_state.0.load(Ordering::SeqCst))
-    == OhosAllClosedAction::SetExit
-  {
-    let (tx, rx) = channel();
-    callback(RunEvent::ExitRequested { code: None, tx });
-    let should_prevent = matches!(rx.try_recv(), Ok(ExitRequestedEventAction::Prevent));
-    log::info!(
-      "[wry] ExitRequested (all windows closed) should_prevent: {}",
-      should_prevent
-    );
-    if !should_prevent {
+  let exit_state_set = exit_state.0.load(Ordering::SeqCst);
+  let exit_tentative = exit_state.1.load(Ordering::SeqCst);
+  match ohos_all_closed_exit_predicate(is_empty, exit_state_set, exit_tentative) {
+    OhosAllClosedAction::SetExit => {
+      let (tx, rx) = channel();
+      callback(RunEvent::ExitRequested { code: None, tx });
+      let should_prevent = matches!(rx.try_recv(), Ok(ExitRequestedEventAction::Prevent));
+      log::info!(
+        "[wry] ExitRequested (all windows closed) should_prevent: {}",
+        should_prevent
+      );
+      if !should_prevent {
+        exit_state.1.store(false, Ordering::SeqCst);
+        exit_state.0.store(true, Ordering::SeqCst);
+        // The #100 chain is the only process exit: propagate to tao's
+        // pending-exit check at the end of this MainEvent dispatch.
+        *control_flow = ControlFlow::Exit;
+      }
+    }
+    OhosAllClosedAction::ConfirmTentativeExit => {
+      log::info!(
+        "[wry] all windows closed with a tentative PrepareToTerminate exit latch -- confirming the exit without a second ExitRequested"
+      );
       exit_state.1.store(false, Ordering::SeqCst);
       exit_state.0.store(true, Ordering::SeqCst);
-      // The #100 chain is the only process exit: propagate to tao's
-      // pending-exit check at the end of this MainEvent dispatch.
       *control_flow = ControlFlow::Exit;
     }
+    OhosAllClosedAction::Noop => {}
   }
 }
 
@@ -6954,15 +6996,30 @@ enum OhosAllClosedAction {
   /// Store empty and no exit requested yet: dispatch ExitRequested and, if
   /// unprevented, mark `exit_state` and set `ControlFlow::Exit`.
   SetExit,
-  /// Windows remain, or a teardown is already in flight: no-op.
+  /// Store empty and the exit latch is only the tentative `PrepareToTerminate`
+  /// probe latch (`exit_state_set && exit_tentative`): the probe already
+  /// dispatched ExitRequested unvetoed, but its close handshake never settled
+  /// (the loopback CloseRequested was swallowed while a close-ability attempt
+  /// was live, or `requestWindowClose` returned false). Confirm the exit:
+  /// clear `.1` and set `ControlFlow::Exit` without a second ExitRequested.
+  ConfirmTentativeExit,
+  /// Windows remain, or a confirmed teardown is already in flight: no-op.
   Noop,
 }
 
-/// Decision table (design D6): `(store_empty, exit_state_set)`.
+/// Decision table (design D6): `(store_empty, exit_state_set, exit_tentative)`.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-fn ohos_all_closed_exit_predicate(store_empty: bool, exit_state_set: bool) -> OhosAllClosedAction {
-  if store_empty && !exit_state_set {
+fn ohos_all_closed_exit_predicate(
+  store_empty: bool,
+  exit_state_set: bool,
+  exit_tentative: bool,
+) -> OhosAllClosedAction {
+  if !store_empty {
+    OhosAllClosedAction::Noop
+  } else if !exit_state_set {
     OhosAllClosedAction::SetExit
+  } else if exit_tentative {
+    OhosAllClosedAction::ConfirmTentativeExit
   } else {
     OhosAllClosedAction::Noop
   }
@@ -9353,12 +9410,27 @@ mod ohos_close_action_tests {
   #[test]
   fn close_veto_reverts_tentative_exit_state() {
     let exit_state = ExitState(AtomicBool::new(true), AtomicBool::new(true));
-    assert!(ohos_revert_tentative_exit_on_close_veto(&exit_state));
+    assert!(ohos_revert_tentative_exit_on_close_veto(&exit_state, true));
     assert!(!exit_state.0.load(Ordering::SeqCst));
     assert!(!exit_state.1.load(Ordering::SeqCst));
     // A second veto has nothing left to revert.
-    assert!(!ohos_revert_tentative_exit_on_close_veto(&exit_state));
+    assert!(!ohos_revert_tentative_exit_on_close_veto(&exit_state, true));
     assert!(!exit_state.0.load(Ordering::SeqCst));
+  }
+
+  // A veto on any window other than the main UIAbility window is unrelated to
+  // the PrepareToTerminate probe's requestWindowClose(0) handshake and must
+  // leave the tentative latch untouched -- otherwise a sub-window's veto could
+  // demote a system-level exit to a CloseAbilityOnly handoff.
+  #[test]
+  fn non_main_close_veto_leaves_tentative_exit_state() {
+    let exit_state = ExitState(AtomicBool::new(true), AtomicBool::new(true));
+    assert!(!ohos_revert_tentative_exit_on_close_veto(
+      &exit_state,
+      false
+    ));
+    assert!(exit_state.0.load(Ordering::SeqCst));
+    assert!(exit_state.1.load(Ordering::SeqCst));
   }
 
   // A confirmed exit (explicit app.exit() / gate / all-closed) is not
@@ -9367,7 +9439,7 @@ mod ohos_close_action_tests {
   #[test]
   fn close_veto_keeps_confirmed_exit_state() {
     let exit_state = ExitState::new(true);
-    assert!(!ohos_revert_tentative_exit_on_close_veto(&exit_state));
+    assert!(!ohos_revert_tentative_exit_on_close_veto(&exit_state, true));
     assert!(exit_state.0.load(Ordering::SeqCst));
     assert!(!exit_state.1.load(Ordering::SeqCst));
   }
@@ -9598,6 +9670,43 @@ mod ohos_close_action_tests {
     assert_eq!(*events.borrow(), vec!["Destroyed:main".to_string()]);
     assert!(!matches!(control_flow, ControlFlow::Exit));
   }
+
+  // An accepted PrepareToTerminate probe latched exit_state tentatively
+  // (`.0 && .1`), then its close handshake never settled (the loopback
+  // CloseRequested was swallowed while a close-ability attempt was live, or
+  // requestWindowClose returned false) and the system confirmed the last
+  // window destroyed. The all-closed fallback must confirm the exit
+  // (ControlFlow::Exit, `.1` cleared) without a second ExitRequested.
+  #[test]
+  fn all_closed_with_tentative_exit_confirms_without_second_exit_requested() {
+    let windows = store_with(&[(0, "main")]);
+    let registry = registry_with(&[(0, true)]);
+    let exit_state = Arc::new(ExitState(AtomicBool::new(true), AtomicBool::new(true)));
+    let pending_close = Arc::new(Mutex::new(HashSet::new()));
+    let close_ability_pending = Arc::new(Mutex::new(HashMap::new()));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut callback = recorded_callback(events.clone(), false);
+    let mut control_flow = ControlFlow::Wait;
+
+    on_window_close_ohos(
+      OhosCloseCtx {
+        callback: &mut callback,
+        windows: windows.clone(),
+        exit_state: exit_state.clone(),
+        ohos_main_window_registry: registry.clone(),
+        ohos_pending_close: pending_close.clone(),
+        ohos_close_ability_pending: close_ability_pending.clone(),
+        control_flow: &mut control_flow,
+      },
+      WindowId::from(0),
+    );
+
+    assert!(windows.0.borrow().is_empty());
+    assert_eq!(*events.borrow(), vec!["Destroyed:main".to_string()]);
+    assert!(exit_state.0.load(Ordering::SeqCst));
+    assert!(!exit_state.1.load(Ordering::SeqCst));
+    assert!(matches!(control_flow, ControlFlow::Exit));
+  }
 }
 
 /// Design D1/D6 pure decision helpers: the last-window exit gate and the
@@ -9648,8 +9757,19 @@ mod ohos_exit_gate_tests {
   #[test]
   fn all_closed_empty_and_unrequested_sets_exit() {
     assert_eq!(
-      ohos_all_closed_exit_predicate(true, false),
+      ohos_all_closed_exit_predicate(true, false, false),
       OhosAllClosedAction::SetExit
+    );
+  }
+
+  // Store empty with only the tentative PrepareToTerminate latch (the probe
+  // already dispatched ExitRequested unvetoed, its close handshake never
+  // settled): confirm the exit without a second ExitRequested.
+  #[test]
+  fn all_closed_empty_with_tentative_exit_confirms_exit() {
+    assert_eq!(
+      ohos_all_closed_exit_predicate(true, true, true),
+      OhosAllClosedAction::ConfirmTentativeExit
     );
   }
 
@@ -9658,7 +9778,7 @@ mod ohos_exit_gate_tests {
   #[test]
   fn all_closed_empty_but_exit_in_flight_is_noop() {
     assert_eq!(
-      ohos_all_closed_exit_predicate(true, true),
+      ohos_all_closed_exit_predicate(true, true, false),
       OhosAllClosedAction::Noop
     );
   }
@@ -9667,11 +9787,15 @@ mod ohos_exit_gate_tests {
   #[test]
   fn all_closed_nonempty_is_noop_regardless_of_exit_state() {
     assert_eq!(
-      ohos_all_closed_exit_predicate(false, false),
+      ohos_all_closed_exit_predicate(false, false, false),
       OhosAllClosedAction::Noop
     );
     assert_eq!(
-      ohos_all_closed_exit_predicate(false, true),
+      ohos_all_closed_exit_predicate(false, true, false),
+      OhosAllClosedAction::Noop
+    );
+    assert_eq!(
+      ohos_all_closed_exit_predicate(false, true, true),
       OhosAllClosedAction::Noop
     );
   }
